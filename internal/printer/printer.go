@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -140,10 +141,10 @@ func (p *Printer) sendCommandLocked(cmd string) (string, error) {
 	}
 
 	// Read response
-	reader := bufio.NewReader(p.port)
+	reader := bufio.NewReader(serialResponseReader{p.port})
 	response, err := reader.ReadString('\n')
-	if err != nil {
-		return "", nil // Some commands don't respond
+	if err != nil && err != io.EOF {
+		return "", err
 	}
 
 	return strings.TrimSpace(response), nil
@@ -304,4 +305,18 @@ func (p *Printer) Alive() bool {
 	}
 	_, err := os.Stat(p.portName)
 	return err == nil
+}
+
+// Serial read timeouts return (0, nil). bufio otherwise retries such reads
+// up to 100 times, holding the printer mutex for minutes before printing.
+// Treat one idle read as the end of this command response, preserving any
+// bytes received without a newline (such as binary battery responses).
+type serialResponseReader struct{ io.Reader }
+
+func (r serialResponseReader) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if n == 0 && err == nil {
+		return 0, io.EOF
+	}
+	return n, err
 }
