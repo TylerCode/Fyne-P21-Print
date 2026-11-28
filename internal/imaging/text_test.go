@@ -5,20 +5,16 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golang/freetype/truetype"
-	"golang.org/x/image/font/gofont/goregular"
+	"nelko-print/internal/fonts"
 )
 
 // 14x40 label as rendered for text along its length (imaging.Vertical).
 const labelW, labelH = 284, 96
 
-func testFont(t *testing.T) *truetype.Font {
+// testFont is the font name the auto-fit tests use.
+func testFont(t *testing.T) string {
 	t.Helper()
-	f, err := truetype.Parse(goregular.TTF)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return f
+	return fonts.Regular
 }
 
 // inkBox returns the bounding box of dark pixels.
@@ -98,8 +94,10 @@ func containsWord(text, w string) bool {
 }
 
 func TestWordOnlyBreaksLongFirstWord(t *testing.T) {
-	f := testFont(t)
-	face := truetype.NewFace(f, &truetype.Options{Size: 24, DPI: textDPI})
+	face, err := fonts.Face(fonts.Regular, 24, textDPI)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, line := range wrapTextWordOnly("Supercalifragilistic word", face, 86) {
 		if w := measureString(face, line); w > 86 {
 			t.Errorf("line %q is %dpx wide, max 86", line, w)
@@ -152,5 +150,27 @@ func TestRotateToFit(t *testing.T) {
 	square := image.NewRGBA(image.Rect(0, 0, 50, 50))
 	if RotateToFit(square, 96, 284) != image.Image(square) {
 		t.Error("square image should be unchanged")
+	}
+}
+
+// Emoji are measured too: auto-fitted text with emoji stays inside the
+// margins, and the emoji adds ink compared with the text alone.
+func TestAutoFitWithEmoji(t *testing.T) {
+	render := func(s string) image.Rectangle {
+		img, err := RenderTextWithOptions(s, labelH, labelW, TextOptions{Orientation: Vertical, WordBreakOnly: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return inkBox(RotatePreviewForDisplay(img))
+	}
+	with, without := render("🏠 Kitchen"), render("Kitchen")
+	if with.Empty() {
+		t.Fatal("no ink")
+	}
+	if with.Min.X < textMarginX-1 || with.Max.X > labelW-textMarginX+1 {
+		t.Errorf("ink %v outside the %dpx margins of a %dpx label", with, textMarginX, labelW)
+	}
+	if with.Dx() < without.Dx()/2 {
+		t.Errorf("emoji label ink %v unexpectedly small vs %v", with, without)
 	}
 }

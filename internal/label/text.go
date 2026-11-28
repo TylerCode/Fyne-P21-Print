@@ -6,9 +6,8 @@ import (
 	"image/draw"
 	"math"
 
-	"github.com/golang/freetype"
-	"github.com/golang/freetype/truetype"
 	"golang.org/x/image/font"
+	"golang.org/x/image/math/fixed"
 
 	"nelko-print/internal/fonts"
 	"nelko-print/internal/imaging"
@@ -56,25 +55,18 @@ func (t *TextElement) Raster(scale float64) image.Image {
 		return RenderRotated(img, t.A)
 	}
 
-	f, err := fonts.Get(t.FontName)
-	if err != nil {
-		return RenderRotated(img, t.A)
-	}
 	size := t.FontSize * scale
 	fg := color.RGBA{0, 0, 0, 255}
 	if t.Invert {
 		fg = color.RGBA{255, 255, 255, 255}
 	}
-	c := freetype.NewContext()
-	c.SetDPI(203)
-	c.SetFont(f)
-	c.SetFontSize(size)
-	c.SetClip(img.Bounds())
-	c.SetDst(img)
-	c.SetSrc(&image.Uniform{fg})
-	c.SetHinting(font.HintingFull)
-
-	face := truetype.NewFace(f, &truetype.Options{Size: size, DPI: 203})
+	// Text font with emoji fallback.
+	face, err := fonts.Face(t.FontName, size, 203)
+	if err != nil {
+		return RenderRotated(img, t.A)
+	}
+	defer face.Close()
+	d := font.Drawer{Dst: img, Src: &image.Uniform{fg}, Face: face}
 	metrics := face.Metrics()
 	lineH := metrics.Height.Ceil()
 	lines := imaging.WrapWordOnly(t.Text, face, w-2)
@@ -91,7 +83,8 @@ func (t *TextElement) Raster(scale float64) image.Image {
 		if x < 0 {
 			x = 0
 		}
-		c.DrawString(line, freetype.Pt(x, y))
+		d.Dot = fixed.P(x, y)
+		d.DrawString(line)
 		y += lineH
 	}
 	return RenderRotated(img, t.A)

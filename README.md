@@ -20,14 +20,20 @@ Merged so far:
 | [andrewkolos](https://github.com/andrewkolos/Fyne-P21-Print) | Each tab prints its own content, text auto-fit, actual-size preview, Cable tab, battery level in the status bar |
 | [7DSMeliodas](https://github.com/7DSMeliodas/Fyne-P21-Print) | Fix for a multi-minute freeze when the printer doesn't answer a query |
 | [giray](https://github.com/giray/Fyne-P21-Print) | Bluetooth LE support: connect without pairing, works with BLE-only P21 units |
-| this fork | Manual font size alongside text auto-fit, macOS app bundle (needed for Bluetooth LE) |
+| [allan-stampe](https://github.com/allan-stampe/nelko-p21-ask-edition) | Font choice: Regular, Bold or Mono |
+| [7DSMeliodas](https://github.com/7DSMeliodas/Fyne-P21-Print) | Designer text alignment, label size saved in designs, typed-in position and size |
+| [zhouxule](https://github.com/zhouxule/Fyne-P21-Print) | Idea: turn landscape images to fill the label |
+| [xXJohnConstantinexX](https://github.com/xXJohnConstantinexX/Fyne-P21-Print) | Emoji in labels, using the Noto Emoji font |
+| this fork | Manual font size alongside auto-fit, side padding, print history, label-icon picker, auto-reconnect over Bluetooth LE, macOS app bundle |
 
 The printer protocol comes from the reverse engineering work in
 [merlinschumacher/nelko-p21-print](https://github.com/merlinschumacher/nelko-p21-print).
 
 ## Features
 
-- **Text labels** with automatic or manual font size, horizontal or vertical
+- **Text labels** with automatic or manual font size, horizontal or vertical,
+  Regular/Bold/Mono fonts, side padding and a history of printed labels
+- **Emoji** in text (🏠 ⚡ 📦 …): type them or pick one from the label-icon button
 - **Image labels** from PNG, JPG, GIF, BMP or WebP, with threshold and invert
 - **Cable labels** that wrap around or flag off a cable
 - **Designer**: place text, images, barcodes (QR, Aztec, DataMatrix, Code128)
@@ -99,4 +105,5 @@ port on Windows). Over Bluetooth LE they're written to GATT characteristic
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE). The bundled Noto Emoji font is under the SIL Open
+Font License, see [internal/fonts/NotoEmoji-OFL.txt](internal/fonts/NotoEmoji-OFL.txt).

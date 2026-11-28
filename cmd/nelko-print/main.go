@@ -490,7 +490,9 @@ func (a *App) buildUI() fyne.CanvasObject {
 	})
 
 	textTab := container.NewVBox(
-		a.textEntry,
+		// Label-icon picker next to the text (emoji render in the preview
+		// and print; Fyne's text field itself may show them as boxes).
+		container.NewBorder(nil, nil, nil, a.emojiPickerButton(a.textEntry), a.textEntry),
 		textSettings,
 		container.NewHBox(historyBtn),
 	)

@@ -7,9 +7,8 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/golang/freetype"
-	"github.com/golang/freetype/truetype"
 	"golang.org/x/image/font"
+	"golang.org/x/image/font/basicfont"
 	"golang.org/x/image/math/fixed"
 
 	"nelko-print/internal/fonts"
@@ -57,8 +56,7 @@ func RenderText(text string, width, height int, fontSize float64, orientation Or
 // text block is centered on its ink (not its line boxes), so auto-fitted text
 // sits visually centered and uses the whole label.
 func RenderTextWithOptions(text string, width, height int, opts TextOptions) (image.Image, error) {
-	f, err := fonts.Get(opts.FontName)
-	if err != nil {
+	if _, err := fonts.Get(opts.FontName); err != nil {
 		return nil, err
 	}
 
@@ -80,9 +78,10 @@ func RenderTextWithOptions(text string, width, height int, opts TextOptions) (im
 
 	size := opts.FontSize
 	if size <= 0 {
-		size = FitFontSize(f, text, textW, renderH, opts.WordBreakOnly)
+		size = FitFontSize(opts.FontName, text, textW, renderH, opts.WordBreakOnly)
 	}
-	block := layoutText(f, text, textW, size, opts.WordBreakOnly)
+	block := layoutText(opts.FontName, text, textW, size, opts.WordBreakOnly)
+	defer block.face.Close()
 
 	// Set colors based on invert option
 	bgColor := color.White
@@ -96,21 +95,14 @@ func RenderTextWithOptions(text string, width, height int, opts TextOptions) (im
 	img := image.NewRGBA(image.Rect(0, 0, renderW, renderH))
 	draw.Draw(img, img.Bounds(), &image.Uniform{bgColor}, image.Point{}, draw.Src)
 
-	// Set up freetype context
-	c := freetype.NewContext()
-	c.SetDPI(textDPI)
-	c.SetFont(f)
-	c.SetFontSize(size)
-	c.SetClip(img.Bounds())
-	c.SetDst(img)
-	c.SetSrc(&image.Uniform{fgColor})
-	c.SetHinting(font.HintingFull)
-
+	// The face mixes the text font with emoji (fonts.Face).
+	d := font.Drawer{Dst: img, Src: &image.Uniform{fgColor}, Face: block.face}
 	y := (renderH-block.inkH)/2 - block.inkTop
 	for _, line := range block.lines {
 		// Center each line horizontally
 		x := pad + (textW-measureString(block.face, line))/2
-		c.DrawString(line, freetype.Pt(x, y))
+		d.Dot = fixed.P(x, y)
+		d.DrawString(line)
 		y += block.lineH
 	}
 
@@ -132,8 +124,13 @@ type textBlock struct {
 	maxW   int // widest line advance
 }
 
-func layoutText(f *truetype.Font, text string, renderW int, size float64, wordOnly bool) textBlock {
-	face := truetype.NewFace(f, &truetype.Options{Size: size, DPI: textDPI, Hinting: font.HintingFull})
+// layoutText wraps and measures text in the named font (with emoji
+// fallback) at size points. The caller closes b.face.
+func layoutText(fontName, text string, renderW int, size float64, wordOnly bool) textBlock {
+	face, err := fonts.Face(fontName, size, textDPI)
+	if err != nil { // only if the bundled font is broken
+		face = basicfont.Face7x13
+	}
 	b := textBlock{face: face, lineH: face.Metrics().Height.Ceil()}
 	if wordOnly {
 		b.lines = wrapTextWordOnly(text, face, renderW-2*textMarginX)
@@ -183,9 +180,11 @@ func (b textBlock) fits(text string, renderW, renderH int, wordOnly bool) bool {
 
 // FitFontSize returns the largest font size (points, 0.25 pt steps) at which
 // text fits the renderW x renderH area, or minFontSize if nothing fits.
-func FitFontSize(f *truetype.Font, text string, renderW, renderH int, wordOnly bool) float64 {
+func FitFontSize(fontName, text string, renderW, renderH int, wordOnly bool) float64 {
 	fitsAt := func(size float64) bool {
-		return layoutText(f, text, renderW, size, wordOnly).fits(text, renderW, renderH, wordOnly)
+		b := layoutText(fontName, text, renderW, size, wordOnly)
+		defer b.face.Close()
+		return b.fits(text, renderW, renderH, wordOnly)
 	}
 	// Ink of a single line is at most ~1.2 em tall, so this bounds the search.
 	lo, hi := minFontSize, float64(renderH)*72/textDPI*1.25

@@ -195,7 +195,7 @@ func (a *App) refreshDesignerProps() {
 		alignSel.SetSelected(alignOrDefault(el.Alignment))
 		alignSel.OnChanged = func(s string) { el.Alignment = s; a.designCanvas.Rebuild(); a.renderDesignPreview() }
 		content = widget.NewForm(
-			widget.NewFormItem("Text", entry),
+			widget.NewFormItem("Text", container.NewBorder(nil, nil, nil, a.emojiPickerButton(entry), entry)),
 			widget.NewFormItem("Font", fontSel),
 			widget.NewFormItem("Size", fontSlider),
 			widget.NewFormItem("Align", alignSel),
