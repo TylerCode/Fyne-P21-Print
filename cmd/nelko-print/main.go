@@ -20,6 +20,7 @@ import (
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
+	"nelko-print/internal/ble"
 	"nelko-print/internal/fonts"
 	"nelko-print/internal/imaging"
 	"nelko-print/internal/label"
@@ -779,7 +780,7 @@ func (a *App) scanBLEDevices(autoConnect bool) {
 
 	// On macOS, wait until the Bluetooth permission prompt is answered:
 	// scanning earlier times out and the BLE library can't retry.
-	if err := printer.WaitForBLEPermission(func() {
+	if err := ble.WaitForBLEPermission(func() {
 		a.bleDeviceSelect.PlaceHolder = "Bluetooth LE: waiting for permission…"
 		a.bleDeviceSelect.Refresh()
 		a.statusLabel.SetText("Allow Bluetooth access in the macOS prompt to find printers")
@@ -798,7 +799,7 @@ func (a *App) scanBLEDevices(autoConnect bool) {
 	a.bleDeviceSelect.Refresh()
 	a.statusLabel.SetText("Scanning for Bluetooth LE printers...")
 
-	devices, err := printer.ScanBLEDevices(bleScanDuration)
+	devices, err := ble.ScanBLEDevices(bleScanDuration)
 	done()
 	if err != nil {
 		a.bleDeviceSelect.PlaceHolder = "Bluetooth LE: scan failed, tap to retry"
@@ -840,15 +841,15 @@ func (a *App) showBLEDeniedDialog() {
 	msg := widget.NewLabel("Bluetooth access for this app was declined, so it can't search for printers over Bluetooth LE. Ask again to show the macOS prompt once more.")
 	msg.Wrapping = fyne.TextWrapWord
 	content := container.NewVBox(msg)
-	if printer.BLEPrivacySettingsURL != "" {
-		content.Add(widget.NewHyperlink("Open Bluetooth privacy settings", parseURL(printer.BLEPrivacySettingsURL)))
+	if ble.BLEPrivacySettingsURL != "" {
+		content.Add(widget.NewHyperlink("Open Bluetooth privacy settings", parseURL(ble.BLEPrivacySettingsURL)))
 	}
 	d := dialog.NewCustomConfirm("Bluetooth access declined", "Ask again", "Cancel", content, func(ok bool) {
 		if !ok {
 			return
 		}
 		go func() {
-			if err := printer.AskBLEPermissionAgain(); err != nil {
+			if err := ble.AskBLEPermissionAgain(); err != nil {
 				dialog.ShowError(err, a.window)
 				return
 			}
@@ -883,7 +884,7 @@ func (a *App) connectBLEDevice(device printer.BluetoothDevice, showErrors bool) 
 	a.bleDeviceSelect.Disable()
 	a.statusLabel.SetText(fmt.Sprintf("Connecting to %s over Bluetooth LE...", device.Name))
 
-	p, err := printer.ConnectBLE(device.MAC, 20*time.Second)
+	p, err := ble.ConnectBLE(device.MAC, 20*time.Second)
 	if err != nil {
 		a.statusLabel.SetText(fmt.Sprintf("Connection failed: %v", err))
 		a.bleConnectBtn.Enable()

@@ -1,6 +1,6 @@
 //go:build darwin
 
-package printer
+package ble
 
 /*
 #cgo CFLAGS: -x objective-c

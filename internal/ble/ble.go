@@ -1,4 +1,4 @@
-package printer
+package ble
 
 import (
 	"errors"
@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"tinygo.org/x/bluetooth"
+
+	"nelko-print/internal/printer"
 )
 
 // Some P21 units are Bluetooth Low Energy only (no classic Bluetooth, so no
@@ -55,7 +57,7 @@ func enableBLE() error {
 // advertise the printer's GATT service or have "P21"/"Nelko" in their name
 // are returned. MAC holds the platform address (a UUID on macOS) to pass to
 // ConnectBLE.
-func ScanBLEDevices(duration time.Duration) ([]BluetoothDevice, error) {
+func ScanBLEDevices(duration time.Duration) ([]printer.BluetoothDevice, error) {
 	if err := enableBLE(); err != nil {
 		return nil, err
 	}
@@ -63,7 +65,7 @@ func ScanBLEDevices(duration time.Duration) ([]BluetoothDevice, error) {
 	defer bleScanMu.Unlock()
 
 	var mu sync.Mutex
-	found := make(map[string]BluetoothDevice)
+	found := make(map[string]printer.BluetoothDevice)
 	done := make(chan error, 1)
 	go func() {
 		done <- bleAdapter.Scan(func(_ *bluetooth.Adapter, r bluetooth.ScanResult) {
@@ -77,7 +79,7 @@ func ScanBLEDevices(duration time.Duration) ([]BluetoothDevice, error) {
 				name = "Unknown BLE printer"
 			}
 			mu.Lock()
-			found[r.Address.String()] = BluetoothDevice{Name: name, MAC: r.Address.String()}
+			found[r.Address.String()] = printer.BluetoothDevice{Name: name, MAC: r.Address.String()}
 			mu.Unlock()
 		})
 	}()
@@ -92,7 +94,7 @@ func ScanBLEDevices(duration time.Duration) ([]BluetoothDevice, error) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	devices := make([]BluetoothDevice, 0, len(found))
+	devices := make([]printer.BluetoothDevice, 0, len(found))
 	for _, d := range found {
 		devices = append(devices, d)
 	}
@@ -102,7 +104,7 @@ func ScanBLEDevices(duration time.Duration) ([]BluetoothDevice, error) {
 
 // ConnectBLE connects to a BLE printer by the address reported by
 // ScanBLEDevices and returns a Printer that talks to it over GATT.
-func ConnectBLE(address string, timeout time.Duration) (*Printer, error) {
+func ConnectBLE(address string, timeout time.Duration) (*printer.Printer, error) {
 	if err := enableBLE(); err != nil {
 		return nil, err
 	}
@@ -133,7 +135,7 @@ func ConnectBLE(address string, timeout time.Duration) (*Printer, error) {
 				r.dev.Disconnect()
 			}
 		}()
-		return nil, fmt.Errorf("BLE connect to %s: %w", address, ErrTimeout)
+		return nil, fmt.Errorf("BLE connect to %s: %w", address, printer.ErrTimeout)
 	}
 
 	port, err := newBLEPort(dev)
@@ -141,7 +143,7 @@ func ConnectBLE(address string, timeout time.Duration) (*Printer, error) {
 		dev.Disconnect()
 		return nil, err
 	}
-	return &Printer{port: port, portName: "BLE " + address, mac: address}, nil
+	return printer.NewWithPort(port, "BLE "+address, address), nil
 }
 
 // blePort adapts a GATT write/notify characteristic pair to the Port
@@ -247,7 +249,7 @@ func (p *blePort) Read(b []byte) (int, error) {
 		select {
 		case <-p.data:
 		case <-deadline:
-			return 0, ErrTimeout
+			return 0, printer.ErrTimeout
 		}
 	}
 }

@@ -98,6 +98,12 @@ func ConnectRFCOMM(mac string, channel int) (string, error) {
 	return "", errors.New("failed to establish RFCOMM connection")
 }
 
+// NewWithPort wraps an already open link to the printer (e.g. Bluetooth LE
+// from package ble). name is shown to the user; mac identifies the device.
+func NewWithPort(port Port, name, mac string) *Printer {
+	return &Printer{port: port, portName: name, mac: mac}
+}
+
 // Connect opens a connection to the printer on the given serial port
 func Connect(portName string) (*Printer, error) {
 	mode := &serial.Mode{
@@ -142,7 +148,7 @@ func (p *Printer) sendCommandLocked(cmd string) (string, error) {
 	}
 
 	// Send command with CRLF
-	_, err := p.port.Write([]byte(cmd + "\r\n"))
+	err := p.writeAllLocked([]byte(cmd + "\r\n"))
 	if err != nil {
 		return "", fmt.Errorf("write failed: %w", err)
 	}
@@ -173,7 +179,7 @@ func (p *Printer) GetBattery() (Battery, error) {
 		return Battery{}, ErrNotConnected
 	}
 	_ = p.port.ResetInputBuffer()
-	if _, err := p.port.Write([]byte("BATTERY?\r\n")); err != nil {
+	if err := p.writeAllLocked([]byte("BATTERY?\r\n")); err != nil {
 		return Battery{}, fmt.Errorf("write failed: %w", err)
 	}
 
@@ -227,7 +233,7 @@ func (p *Printer) CancelPause() error {
 
 // cancelPauseLocked sends the cancel-pause escape sequence. Caller must hold mu.
 func (p *Printer) cancelPauseLocked() error {
-	_, err := p.port.Write([]byte("\x1b!o"))
+	err := p.writeAllLocked([]byte("\x1b!o"))
 	return err
 }
 
@@ -238,7 +244,7 @@ func (p *Printer) CheckReady() (bool, error) {
 	if p.port == nil {
 		return false, ErrNotConnected
 	}
-	_, err := p.port.Write([]byte("\x1b!?"))
+	err := p.writeAllLocked([]byte("\x1b!?"))
 	if err != nil {
 		return false, err
 	}
@@ -258,7 +264,7 @@ func (p *Printer) Ping() error {
 		return ErrNotConnected
 	}
 	_ = p.port.ResetInputBuffer()
-	if _, err := p.port.Write([]byte("BATTERY?\r\n")); err != nil {
+	if err := p.writeAllLocked([]byte("BATTERY?\r\n")); err != nil {
 		return fmt.Errorf("write failed: %w", err)
 	}
 	buf := make([]byte, 32)
@@ -285,7 +291,7 @@ func (p *Printer) Print(data []byte) error {
 	time.Sleep(100 * time.Millisecond)
 
 	// Send print data
-	_, err := p.port.Write(data)
+	err := p.writeAllLocked(data)
 	if err != nil {
 		return fmt.Errorf("print failed: %w", err)
 	}
@@ -329,4 +335,22 @@ func (r serialResponseReader) Read(p []byte) (int, error) {
 		return 0, io.EOF
 	}
 	return n, err
+}
+
+// writeAllLocked writes all of data, continuing after partial writes: a
+// serial Write may accept fewer bytes than given, and ignoring that would
+// cut a print job short without an error. Caller must hold mu. (From
+// allan-stampe/nelko-p21-ask-edition.)
+func (p *Printer) writeAllLocked(data []byte) error {
+	for len(data) > 0 {
+		n, err := p.port.Write(data)
+		if err != nil {
+			return err
+		}
+		if n <= 0 || n > len(data) {
+			return fmt.Errorf("serial write made no progress (%d of %d bytes)", n, len(data))
+		}
+		data = data[n:]
+	}
+	return nil
 }
