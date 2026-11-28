@@ -15,7 +15,16 @@ import (
 	"nelko-print/internal/tspl"
 )
 
-const canvasTargetW = 560.0
+// Margins around the label inside the canvas: the label is drawn at
+// (canvasPadX, canvasPadTop), leaving room for the caption above it.
+const (
+	canvasPadX     = 20.0
+	canvasPadTop   = 30.0
+	canvasMarginW  = 2 * canvasPadX      // total horizontal margin
+	canvasMarginH  = canvasPadTop + 20.0 // total vertical margin
+	canvasMinW     = 260.0               // smallest label width shown
+	canvasMaxScale = 6.0
+)
 
 type labelCanvas struct {
 	widget.BaseWidget
@@ -36,11 +45,33 @@ func newLabelCanvas(doc *label.Document, size tspl.LabelSize, onChange func()) *
 	return c
 }
 
+// setScale fits the label into the canvas's current size, so the Designer
+// never needs scrollbars. Before the first layout it uses the minimum scale.
 func (c *labelCanvas) setScale() {
-	c.scale = canvasTargetW / float64(c.size.PixelH)
-	if c.scale < 2 {
-		c.scale = 2
+	s := c.Size()
+	scale := c.minScale()
+	if s.Width > 0 && s.Height > 0 {
+		fitW := (float64(s.Width) - canvasMarginW) / float64(c.size.PixelH)
+		fitH := (float64(s.Height) - canvasMarginH) / float64(c.size.PixelW)
+		scale = math.Min(fitW, fitH)
 	}
+	c.scale = math.Max(c.minScale(), math.Min(scale, canvasMaxScale))
+}
+
+// minScale keeps the label at least canvasMinW points wide, but never
+// larger than actual pixel size requires.
+func (c *labelCanvas) minScale() float64 {
+	return math.Min(1, canvasMinW/float64(c.size.PixelH))
+}
+
+// Resize rescales the label to fill the new space.
+func (c *labelCanvas) Resize(s fyne.Size) {
+	if s == c.Size() {
+		return
+	}
+	c.BaseWidget.Resize(s)
+	c.setScale()
+	c.Rebuild()
 }
 
 func (c *labelCanvas) SetSize(size tspl.LabelSize) {
@@ -109,7 +140,9 @@ func (c *labelCanvas) Rebuild() {
 	labH := float32(float64(c.size.PixelW) * c.scale)
 
 	backdrop := canvas.NewRectangle(color.NRGBA{0xDD, 0xDD, 0xDD, 0xFF})
-	backdrop.Resize(fyne.NewSize(labW+40, labH+50))
+	backdrop.Resize(fyne.NewSize(
+		float32(math.Max(float64(labW)+canvasMarginW, float64(c.Size().Width))),
+		float32(math.Max(float64(labH)+canvasMarginH, float64(c.Size().Height)))))
 	backdrop.Move(fyne.NewPos(0, 0))
 	objs = append(objs, backdrop)
 
@@ -117,12 +150,12 @@ func (c *labelCanvas) Rebuild() {
 	labelRect.StrokeColor = color.NRGBA{0x33, 0x33, 0x33, 0xFF}
 	labelRect.StrokeWidth = 1
 	labelRect.Resize(fyne.NewSize(labW, labH))
-	labelRect.Move(fyne.NewPos(20, 30))
+	labelRect.Move(fyne.NewPos(canvasPadX, canvasPadTop))
 	objs = append(objs, labelRect)
 
 	caption := canvas.NewText(fmt.Sprintf("%s  (%d x %d px)", c.size.Name, c.size.PixelH, c.size.PixelW), color.Black)
 	caption.TextSize = 11
-	caption.Move(fyne.NewPos(20, 8))
+	caption.Move(fyne.NewPos(canvasPadX, 8))
 	objs = append(objs, caption)
 
 	for _, el := range c.doc.Elements {
@@ -133,7 +166,7 @@ func (c *labelCanvas) Rebuild() {
 		ci.FillMode = canvas.ImageFillStretch
 		di := newDraggableImage(c, el, ci)
 		di.Resize(fyne.NewSize(w, h))
-		di.Move(fyne.NewPos(20+float32(x), 30+float32(y)))
+		di.Move(fyne.NewPos(canvasPadX+float32(x), canvasPadTop+float32(y)))
 		objs = append(objs, di)
 	}
 
@@ -147,8 +180,8 @@ func (c *labelCanvas) Rebuild() {
 
 func (c *labelCanvas) selectionOverlay() []fyne.CanvasObject {
 	b := c.selected.Bounds()
-	x := 20 + float32(b.X*c.scale)
-	y := 30 + float32(b.Y*c.scale)
+	x := canvasPadX + float32(b.X*c.scale)
+	y := canvasPadTop + float32(b.Y*c.scale)
 	w := float32(b.W * c.scale)
 	h := float32(b.H * c.scale)
 
@@ -173,10 +206,13 @@ func (c *labelCanvas) CreateRenderer() fyne.WidgetRenderer {
 	return widget.NewSimpleRenderer(c.objects)
 }
 
+// MinSize is the label at its minimum scale, so the surrounding layout can
+// shrink the canvas instead of overflowing; Resize scales it back up.
 func (c *labelCanvas) MinSize() fyne.Size {
-	labW := float32(float64(c.size.PixelH) * c.scale)
-	labH := float32(float64(c.size.PixelW) * c.scale)
-	return fyne.NewSize(labW+40, labH+50)
+	s := c.minScale()
+	labW := float32(float64(c.size.PixelH) * s)
+	labH := float32(float64(c.size.PixelW) * s)
+	return fyne.NewSize(labW+canvasMarginW, labH+canvasMarginH)
 }
 
 // Tapped on empty canvas deselects.
@@ -275,8 +311,8 @@ func (h *draggableHandle) Dragged(e *fyne.DragEvent) {
 		el.SetBounds(b)
 	} else {
 		// rotate: angle from element center to current pointer
-		cx := 20 + float32((b.X+b.W/2)*h.c.scale)
-		cy := 30 + float32((b.Y+b.H/2)*h.c.scale)
+		cx := canvasPadX + float32((b.X+b.W/2)*h.c.scale)
+		cy := canvasPadTop + float32((b.Y+b.H/2)*h.c.scale)
 		px := h.Position().X + e.Position.X
 		py := h.Position().Y + e.Position.Y
 		ang := int(degAtan2(float64(py-cy), float64(px-cx))) + 90

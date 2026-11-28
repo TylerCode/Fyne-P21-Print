@@ -47,7 +47,7 @@ func (a *App) buildDesignerTab() fyne.CanvasObject {
 		toolbar,
 		a.designProps,
 		nil, nil,
-		container.NewScroll(a.designCanvas),
+		a.designCanvas, // scales itself to the available space, no scrolling
 	)
 }
 
