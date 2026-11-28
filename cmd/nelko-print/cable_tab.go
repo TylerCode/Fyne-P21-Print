@@ -132,7 +132,7 @@ func (a *App) updateCablePreview() {
 	c.info.SetText(info)
 	a.sourceImg = img
 	a.updatePreview()
-	if a.printer != nil {
+	if a.currentPrinter() != nil {
 		a.printBtn.Enable()
 	}
 }

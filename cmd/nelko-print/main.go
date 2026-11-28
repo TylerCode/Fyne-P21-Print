@@ -39,8 +39,7 @@ const (
 type App struct {
 	fyneApp    fyne.App
 	window     fyne.Window
-	printer    *printer.Printer
-	rfcommConn *printer.RFCOMMConnection
+	conn       connState   // printer connection (connection.go)
 	sourceImg  image.Image // what Print sends; follows the active tab
 	loadedImg  image.Image // last image loaded on the Image tab
 	autoRotate bool        // turn loaded images to fit the label's shape
@@ -115,9 +114,6 @@ type App struct {
 	tabItems     map[string]*container.TabItem // by title, for opening saved labels
 	designCanvas *labelCanvas
 	designProps  *fyne.Container
-
-	// Connection health monitor
-	healthStop chan struct{}
 }
 
 func main() {
@@ -206,12 +202,7 @@ func parseURL(urlStr string) *url.URL {
 }
 
 func (a *App) cleanup() {
-	if a.printer != nil {
-		a.printer.Close()
-	}
-	if a.rfcommConn != nil {
-		a.rfcommConn.Close()
-	}
+	closeConnection(a.endSession())
 }
 
 func (a *App) buildUI() fyne.CanvasObject {
@@ -690,86 +681,6 @@ func (a *App) getSelectedBluetoothDevice() *printer.BluetoothDevice {
 	return &a.btDevices[selectedIdx]
 }
 
-func (a *App) connectBluetooth() {
-	// If already connected, disconnect
-	if a.printer != nil {
-		a.disconnect()
-		return
-	}
-
-	device := a.getSelectedBluetoothDevice()
-	if device == nil {
-		dialog.ShowError(fmt.Errorf("no Bluetooth device selected"), a.window)
-		return
-	}
-
-	// Check for rfcomm
-	if err := printer.CheckRFCOMMInstalled(); err != nil {
-		dialog.ShowError(err, a.window)
-		return
-	}
-
-	// Check for privilege helper
-	helper := printer.CheckPrivilegeHelper()
-	if helper == "" {
-		dialog.ShowError(fmt.Errorf("no privilege helper found (need pkexec or sudo)"), a.window)
-		return
-	}
-
-	// Disable button during connection
-	a.connectBtn.Disable()
-	a.btDeviceSelect.Disable()
-	a.refreshBTBtn.Disable()
-
-	go func() {
-		a.statusLabel.SetText(fmt.Sprintf("Connecting to %s...", device.Name))
-
-		// Establish RFCOMM connection
-		conn, err := printer.EstablishRFCOMM(device.MAC, 1, func(status string) {
-			a.statusLabel.SetText(status)
-		})
-
-		if err != nil {
-			a.statusLabel.SetText(fmt.Sprintf("Connection failed: %v", err))
-			a.connectBtn.Enable()
-			a.btDeviceSelect.Enable()
-			a.refreshBTBtn.Enable()
-
-			// Show error dialog
-			dialog.ShowError(fmt.Errorf("failed to connect: %v", err), a.window)
-			return
-		}
-
-		a.rfcommConn = conn
-
-		// Now connect to the serial port
-		p, err := printer.Connect(conn.DevicePath)
-		if err != nil {
-			conn.Close()
-			a.rfcommConn = nil
-			a.statusLabel.SetText(fmt.Sprintf("Serial connect failed: %v", err))
-			a.connectBtn.Enable()
-			a.btDeviceSelect.Enable()
-			a.refreshBTBtn.Enable()
-			dialog.ShowError(err, a.window)
-			return
-		}
-
-		a.printer = p
-		a.fyneApp.Preferences().RemoveValue(prefLastBLE) // not a BLE connection
-		a.connectBtn.SetText("Disconnect")
-		a.connectBtn.Enable()
-		a.statusLabel.SetText(fmt.Sprintf("Connected to %s via %s", device.Name, conn.DevicePath))
-
-		// Connected: allow printing. print() guards against an empty design.
-		a.printBtn.Enable()
-		a.startHealthMonitor()
-
-		// Refresh ports list to show the new device
-		a.refreshPorts()
-	}()
-}
-
 // prefLastBLE stores the address of the BLE printer the app was last
 // connected to. It is cleared when the user disconnects or connects another
 // way, so the app only reconnects on start if it was still connected when
@@ -839,7 +750,7 @@ func (a *App) scanBLEDevices(autoConnect bool) {
 
 	a.statusLabel.SetText(fmt.Sprintf("Found %d Bluetooth LE printer(s)", len(devices)))
 
-	if autoConnect && selected >= 0 && a.printer == nil {
+	if autoConnect && selected >= 0 && a.currentPrinter() == nil {
 		a.connectBLEDevice(devices[selected], false)
 	}
 }
@@ -869,119 +780,6 @@ func (a *App) showBLEDeniedDialog() {
 	d.Show()
 }
 
-func (a *App) connectBLE() {
-	// If already connected, disconnect
-	if a.printer != nil {
-		a.disconnect()
-		return
-	}
-
-	idx := a.bleDeviceSelect.SelectedIndex()
-	if idx < 0 || idx >= len(a.bleDevices) {
-		dialog.ShowError(fmt.Errorf("no Bluetooth LE printer selected - click scan first"), a.window)
-		return
-	}
-	go a.connectBLEDevice(a.bleDevices[idx], true)
-}
-
-// connectBLEDevice connects to a BLE printer and remembers it for the next
-// app start. It blocks, so call it off the UI thread. showErrors=false is
-// for the automatic reconnect on start, which only reports in the status bar.
-func (a *App) connectBLEDevice(device printer.BluetoothDevice, showErrors bool) {
-	a.bleConnectBtn.Disable()
-	a.bleScanBtn.Disable()
-	a.bleDeviceSelect.Disable()
-	a.statusLabel.SetText(fmt.Sprintf("Connecting to %s over Bluetooth LE...", device.Name))
-
-	p, err := ble.ConnectBLE(device.MAC, 20*time.Second)
-	if err != nil {
-		a.statusLabel.SetText(fmt.Sprintf("Connection failed: %v", err))
-		a.bleConnectBtn.Enable()
-		a.bleScanBtn.Enable()
-		a.bleDeviceSelect.Enable()
-		if showErrors {
-			dialog.ShowError(err, a.window)
-		}
-		return
-	}
-
-	a.printer = p
-	a.fyneApp.Preferences().SetString(prefLastBLE, device.MAC)
-	a.bleConnectBtn.SetText("Disconnect")
-	a.bleConnectBtn.Enable()
-	a.statusLabel.SetText(fmt.Sprintf("Connected to %s (Bluetooth LE)", device.Name))
-
-	// Battery is shown in the status bar by the health monitor.
-	// Connected: allow printing. print() guards against an empty design.
-	a.printBtn.Enable()
-	a.startHealthMonitor()
-}
-
-func (a *App) connectManualPort() {
-	// If already connected, disconnect
-	if a.printer != nil {
-		a.disconnect()
-		return
-	}
-
-	port := a.portSelect.Selected
-	if port == "" {
-		dialog.ShowError(fmt.Errorf("no port selected"), a.window)
-		return
-	}
-
-	p, err := printer.Connect(port)
-	if err != nil {
-		dialog.ShowError(err, a.window)
-		return
-	}
-
-	a.printer = p
-	a.fyneApp.Preferences().RemoveValue(prefLastBLE) // not a BLE connection
-	a.connectBtn.SetText("Disconnect")
-	a.statusLabel.SetText(fmt.Sprintf("Connected to %s", port))
-
-	// Connected: allow printing. print() guards against an empty design.
-	a.printBtn.Enable()
-	a.startHealthMonitor()
-}
-
-// startHealthMonitor polls the printer in the background and reflects its
-// liveness in the status label. It stops when stopHealthMonitor is called.
-func (a *App) startHealthMonitor() {
-	a.stopHealthMonitor()
-	stop := make(chan struct{})
-	a.healthStop = stop
-	go func() {
-		// Battery right away, then every minute. The query doubles as the
-		// liveness check: Alive() cannot tell on Windows, where COM ports
-		// stay open after the printer powers off.
-		t := time.NewTicker(time.Minute)
-		defer t.Stop()
-		misses := 0
-		for {
-			p := a.printer
-			if p == nil {
-				return
-			}
-			if !p.Alive() {
-				a.statusLabel.SetText("⚠ Printer disconnected (Bluetooth link lost / powered off)")
-			}
-			if b, err := p.GetBattery(); err == nil {
-				misses = 0
-				a.showBattery(b)
-			} else if misses++; misses >= 2 {
-				a.batteryLabel.SetText("Battery: no reply")
-			}
-			select {
-			case <-stop:
-				return
-			case <-t.C:
-			}
-		}
-	}()
-}
-
 func (a *App) showBattery(b printer.Battery) {
 	switch {
 	case b.Charging:
@@ -1000,50 +798,6 @@ func (a *App) showBattery(b printer.Battery) {
 	a.batteryLabel.Refresh()
 }
 
-func (a *App) stopHealthMonitor() {
-	if a.healthStop != nil {
-		close(a.healthStop)
-		a.healthStop = nil
-	}
-}
-
-func (a *App) disconnect() {
-	a.stopHealthMonitor()
-	// Only called when the user presses Disconnect: do not reconnect on
-	// the next start.
-	a.fyneApp.Preferences().RemoveValue(prefLastBLE)
-	// Capture and clear references first so the UI updates immediately.
-	p := a.printer
-	conn := a.rfcommConn
-	a.printer = nil
-	a.rfcommConn = nil
-
-	// Closing the serial port can block in the OS driver (notably on macOS
-	// when the Bluetooth link is already gone). Do it off the UI thread so
-	// the app does not freeze.
-	if p != nil || conn != nil {
-		go func() {
-			if p != nil {
-				p.Close()
-			}
-			if conn != nil {
-				conn.Close()
-			}
-		}()
-	}
-
-	a.connectBtn.SetText("Connect")
-	a.btDeviceSelect.Enable()
-	a.refreshBTBtn.Enable()
-	a.bleConnectBtn.SetText("Connect")
-	a.bleConnectBtn.Enable()
-	a.bleScanBtn.Enable()
-	a.bleDeviceSelect.Enable()
-	a.statusLabel.SetText("Disconnected")
-	a.batteryLabel.SetText("")
-	a.printBtn.Disable()
-}
-
 func (a *App) loadImage() {
 	a.openFile("Load image", imageExts, func(r io.Reader) error {
 		img, _, err := image.Decode(r)
@@ -1053,7 +807,7 @@ func (a *App) loadImage() {
 		a.loadedImg = img
 		a.sourceImg = a.imageTabSource()
 		a.updatePreview()
-		if a.printer != nil {
+		if a.currentPrinter() != nil {
 			a.printBtn.Enable()
 		}
 		return nil
@@ -1216,13 +970,16 @@ func (a *App) updateTextPreview() {
 	a.sourceImg = img
 	a.updatePreview()
 
-	if a.printer != nil {
+	if a.currentPrinter() != nil {
 		a.printBtn.Enable()
 	}
 }
 
 func (a *App) print() {
-	if a.printer == nil {
+	// Capture the printer once: a disconnect while printing must not leave
+	// the print goroutine with a nil printer.
+	p := a.currentPrinter()
+	if p == nil {
 		dialog.ShowError(fmt.Errorf("not connected to printer"), a.window)
 		return
 	}
@@ -1250,10 +1007,7 @@ func (a *App) print() {
 	a.printBtn.Disable()
 
 	go func() {
-		err := a.printer.Print(job)
-
-		// Update UI on main thread
-		a.window.Canvas().Refresh(a.statusLabel)
+		err := p.Print(job)
 
 		if err != nil {
 			a.statusLabel.SetText(fmt.Sprintf("Print error: %v", err))
@@ -1264,6 +1018,8 @@ func (a *App) print() {
 				a.recordTextPrint(*historyEntry)
 			}
 		}
-		a.printBtn.Enable()
+		if a.currentPrinter() != nil {
+			a.printBtn.Enable()
+		}
 	}()
 }

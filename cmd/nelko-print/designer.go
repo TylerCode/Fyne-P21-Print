@@ -86,7 +86,7 @@ func (a *App) renderDesignPreview() {
 	// Rotate the portrait preview back to landscape to match the editor.
 	prev = imaging.RotatePreviewForDisplay(prev)
 	a.showPreview(prev)
-	if a.printer != nil {
+	if a.currentPrinter() != nil {
 		a.printBtn.Enable()
 	}
 }
