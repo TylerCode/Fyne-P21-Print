@@ -88,8 +88,12 @@ type App struct {
 	fontSize      float64 // points, used when fitText is off
 	fitText       bool    // pick the largest size that fits the label
 	textPaddingMM float64 // clear space at the label's sides, in mm
-	textInvert    bool
-	wordBreakOnly bool
+
+	// Print history (history.go), set up with the Text tab widgets.
+	currentTextEntry func() textHistoryEntry
+	applyTextEntry   func(textHistoryEntry)
+	textInvert       bool
+	wordBreakOnly    bool
 
 	// Cable mode
 	cable cableTab
@@ -421,9 +425,39 @@ func (a *App) buildUI() fyne.CanvasObject {
 		widget.NewFormItem("", wordBreakCheck),
 	)
 
+	// Snapshot of the Text tab, recorded in the history when it prints.
+	a.currentTextEntry = func() textHistoryEntry {
+		return textHistoryEntry{
+			Text:          a.textEntry.Text,
+			LabelSize:     a.labelSize.Name,
+			Orientation:   orientationSelect.Selected,
+			FitText:       a.fitText,
+			FontSize:      a.fontSize,
+			Invert:        a.textInvert,
+			WordBreakOnly: a.wordBreakOnly,
+			PaddingMM:     a.textPaddingMM,
+		}
+	}
+	// Restore a history entry through the widgets, so their callbacks keep
+	// the app state and preview in sync.
+	a.applyTextEntry = func(e textHistoryEntry) {
+		sizeSelect.SetSelected(e.LabelSize)
+		orientationSelect.SetSelected(e.Orientation)
+		fontSizeSlider.SetValue(e.FontSize) // unticks "fit"; set it after
+		fitTextCheck.SetChecked(e.FitText)
+		paddingSlider.SetValue(e.PaddingMM)
+		textInvertCheck.SetChecked(e.Invert)
+		wordBreakCheck.SetChecked(e.WordBreakOnly)
+		a.textEntry.SetText(e.Text)
+	}
+	historyBtn := widget.NewButtonWithIcon("History…", theme.HistoryIcon(), func() {
+		a.showTextHistory()
+	})
+
 	textTab := container.NewVBox(
 		a.textEntry,
 		textSettings,
+		container.NewHBox(historyBtn),
 	)
 
 	// === TABS ===
@@ -1073,6 +1107,13 @@ func (a *App) print() {
 	// Build print job
 	job := tspl.BuildPrintJob(a.labelSize, a.density, bitmap, a.copies)
 
+	// Text tab prints go into the history once they succeed.
+	var historyEntry *textHistoryEntry
+	if a.activeTab == "Text" && a.currentTextEntry != nil {
+		e := a.currentTextEntry()
+		historyEntry = &e
+	}
+
 	// Send to printer
 	a.statusLabel.SetText("Printing...")
 	a.printBtn.Disable()
@@ -1088,6 +1129,9 @@ func (a *App) print() {
 			dialog.ShowError(err, a.window)
 		} else {
 			a.statusLabel.SetText("Print complete!")
+			if historyEntry != nil {
+				a.recordTextPrint(*historyEntry)
+			}
 		}
 		a.printBtn.Enable()
 	}()
