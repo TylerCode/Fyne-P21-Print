@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"fyne.io/fyne/v2"
@@ -74,8 +75,10 @@ type App struct {
 	btDevices []printer.BluetoothDevice
 
 	// Bluetooth LE (BLE-only P21 units)
-	bleDeviceSelect *widget.Select
+	bleDeviceSelect *tapSelect
 	bleScanBtn      *widget.Button
+	bleScanRing     *scanRing // progress ring over bleScanBtn while scanning
+	bleScanning     atomic.Bool
 	bleConnectBtn   *widget.Button
 	bleDevices      []printer.BluetoothDevice
 
@@ -100,7 +103,9 @@ type App struct {
 }
 
 func main() {
-	a := app.New()
+	// A fixed ID (same as the macOS bundle ID) gives the app persistent
+	// preferences, used to remember the last BLE printer.
+	a := app.NewWithID("io.github.fyne-p21-print")
 	a.SetIcon(fyne.NewStaticResource("icon.png", appIcon))
 	w := a.NewWindow(fmt.Sprintf("%s v%s", AppName, AppVersion))
 	w.Resize(fyne.NewSize(720, 660))
@@ -199,20 +204,34 @@ func (a *App) buildUI() fyne.CanvasObject {
 
 	// === BLUETOOTH LE SECTION (BLE-only P21 units) ===
 	bleLabel := widget.NewLabel("Bluetooth LE Printer (if Connect above fails):")
-	a.bleDeviceSelect = widget.NewSelect([]string{}, func(s string) {})
+	// Tapping the dropdown while it has no printers starts a scan.
+	a.bleDeviceSelect = newTapSelect(func() {
+		if len(a.bleDevices) == 0 {
+			go a.scanBLEDevices(false)
+		}
+	})
 	a.bleDeviceSelect.PlaceHolder = "Click scan to find printers"
 	a.bleScanBtn = widget.NewButtonWithIcon("", theme.SearchIcon(), func() {
-		go a.scanBLEDevices()
+		go a.scanBLEDevices(false)
 	})
+	a.bleScanRing = newScanRing()
 	a.bleConnectBtn = widget.NewButton("Connect", func() {
 		a.connectBLE()
 	})
 
 	bleRow := container.NewBorder(
 		nil, nil, nil,
-		container.NewHBox(a.bleScanBtn, a.bleConnectBtn),
+		container.NewHBox(container.NewStack(a.bleScanBtn, a.bleScanRing.raster), a.bleConnectBtn),
 		a.bleDeviceSelect,
 	)
+
+	// Scan on start and reconnect to the remembered printer if it is found.
+	// Wait until the app's event loop runs: on macOS, CoreBluetooth reports
+	// its power state through the main queue, and enabling it earlier times
+	// out (after which the BLE library refuses to retry).
+	a.fyneApp.Lifecycle().SetOnStarted(func() {
+		go a.scanBLEDevices(true)
+	})
 
 	// === MANUAL PORT SECTION (collapsible/advanced) ===
 	a.portSelect = widget.NewSelect([]string{}, func(s string) {})
@@ -573,6 +592,7 @@ func (a *App) connectBluetooth() {
 		}
 
 		a.printer = p
+		a.fyneApp.Preferences().RemoveValue(prefLastBLE) // not a BLE connection
 		a.connectBtn.SetText("Disconnect")
 		a.connectBtn.Enable()
 		a.statusLabel.SetText(fmt.Sprintf("Connected to %s via %s", device.Name, conn.DevicePath))
@@ -586,30 +606,62 @@ func (a *App) connectBluetooth() {
 	}()
 }
 
-func (a *App) scanBLEDevices() {
-	a.bleScanBtn.Disable()
-	defer a.bleScanBtn.Enable()
+// prefLastBLE stores the address of the BLE printer the app was last
+// connected to. It is cleared when the user disconnects or connects another
+// way, so the app only reconnects on start if it was still connected when
+// it was closed.
+const prefLastBLE = "lastBLEAddress"
+
+// scanBLEDevices scans for BLE printers and fills the dropdown, preselecting
+// the remembered printer. With autoConnect (used on app start) it also
+// reconnects to that printer if it was found and nothing is connected yet.
+func (a *App) scanBLEDevices(autoConnect bool) {
+	// One scan at a time: the button, the dropdown and app start can all
+	// ask for one.
+	if !a.bleScanning.CompareAndSwap(false, true) {
+		return
+	}
+	defer a.bleScanning.Store(false)
+
+	done := a.showScanProgress()
+	a.bleDeviceSelect.PlaceHolder = "Scanning..."
+	a.bleDeviceSelect.Refresh()
 	a.statusLabel.SetText("Scanning for Bluetooth LE printers...")
 
-	devices, err := printer.ScanBLEDevices(5 * time.Second)
+	devices, err := printer.ScanBLEDevices(bleScanDuration)
+	done()
 	if err != nil {
+		a.bleDeviceSelect.PlaceHolder = "Scan failed, tap to retry"
+		a.bleDeviceSelect.Refresh()
 		a.statusLabel.SetText(fmt.Sprintf("BLE scan failed: %v", err))
 		return
 	}
+	a.bleDeviceSelect.PlaceHolder = "No printer found, tap to scan again"
 
 	a.bleDevices = devices
 	options := make([]string, len(devices))
+	last := a.fyneApp.Preferences().String(prefLastBLE)
+	selected := -1
 	for i, d := range devices {
 		options[i] = fmt.Sprintf("%s (%s)", d.Name, d.MAC)
+		if last != "" && d.MAC == last {
+			selected = i
+		}
 	}
 	a.bleDeviceSelect.Options = options
 	a.bleDeviceSelect.ClearSelected()
-	if len(options) > 0 {
+	if selected >= 0 {
+		a.bleDeviceSelect.SetSelected(options[selected])
+	} else if len(options) > 0 {
 		a.bleDeviceSelect.SetSelected(options[0])
 	}
 	a.bleDeviceSelect.Refresh()
 
 	a.statusLabel.SetText(fmt.Sprintf("Found %d Bluetooth LE printer(s)", len(devices)))
+
+	if autoConnect && selected >= 0 && a.printer == nil {
+		a.connectBLEDevice(devices[selected], false)
+	}
 }
 
 func (a *App) connectBLE() {
@@ -624,35 +676,40 @@ func (a *App) connectBLE() {
 		dialog.ShowError(fmt.Errorf("no Bluetooth LE printer selected - click scan first"), a.window)
 		return
 	}
-	device := a.bleDevices[idx]
+	go a.connectBLEDevice(a.bleDevices[idx], true)
+}
 
+// connectBLEDevice connects to a BLE printer and remembers it for the next
+// app start. It blocks, so call it off the UI thread. showErrors=false is
+// for the automatic reconnect on start, which only reports in the status bar.
+func (a *App) connectBLEDevice(device printer.BluetoothDevice, showErrors bool) {
 	a.bleConnectBtn.Disable()
 	a.bleScanBtn.Disable()
 	a.bleDeviceSelect.Disable()
+	a.statusLabel.SetText(fmt.Sprintf("Connecting to %s over Bluetooth LE...", device.Name))
 
-	go func() {
-		a.statusLabel.SetText(fmt.Sprintf("Connecting to %s over Bluetooth LE...", device.Name))
-
-		p, err := printer.ConnectBLE(device.MAC, 20*time.Second)
-		if err != nil {
-			a.statusLabel.SetText(fmt.Sprintf("Connection failed: %v", err))
-			a.bleConnectBtn.Enable()
-			a.bleScanBtn.Enable()
-			a.bleDeviceSelect.Enable()
-			dialog.ShowError(err, a.window)
-			return
-		}
-
-		a.printer = p
-		a.bleConnectBtn.SetText("Disconnect")
+	p, err := printer.ConnectBLE(device.MAC, 20*time.Second)
+	if err != nil {
+		a.statusLabel.SetText(fmt.Sprintf("Connection failed: %v", err))
 		a.bleConnectBtn.Enable()
-		a.statusLabel.SetText(fmt.Sprintf("Connected to %s (Bluetooth LE)", device.Name))
+		a.bleScanBtn.Enable()
+		a.bleDeviceSelect.Enable()
+		if showErrors {
+			dialog.ShowError(err, a.window)
+		}
+		return
+	}
 
-		// Battery is shown in the status bar by the health monitor.
-		// Connected: allow printing. print() guards against an empty design.
-		a.printBtn.Enable()
-		a.startHealthMonitor()
-	}()
+	a.printer = p
+	a.fyneApp.Preferences().SetString(prefLastBLE, device.MAC)
+	a.bleConnectBtn.SetText("Disconnect")
+	a.bleConnectBtn.Enable()
+	a.statusLabel.SetText(fmt.Sprintf("Connected to %s (Bluetooth LE)", device.Name))
+
+	// Battery is shown in the status bar by the health monitor.
+	// Connected: allow printing. print() guards against an empty design.
+	a.printBtn.Enable()
+	a.startHealthMonitor()
 }
 
 func (a *App) connectManualPort() {
@@ -675,6 +732,7 @@ func (a *App) connectManualPort() {
 	}
 
 	a.printer = p
+	a.fyneApp.Preferences().RemoveValue(prefLastBLE) // not a BLE connection
 	a.connectBtn.SetText("Disconnect")
 	a.statusLabel.SetText(fmt.Sprintf("Connected to %s", port))
 
@@ -746,6 +804,9 @@ func (a *App) stopHealthMonitor() {
 
 func (a *App) disconnect() {
 	a.stopHealthMonitor()
+	// Only called when the user presses Disconnect: do not reconnect on
+	// the next start.
+	a.fyneApp.Preferences().RemoveValue(prefLastBLE)
 	// Capture and clear references first so the UI updates immediately.
 	p := a.printer
 	conn := a.rfcommConn
