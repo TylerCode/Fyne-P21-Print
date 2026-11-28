@@ -5,10 +5,12 @@
 package library
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
+	"image/png"
 	"sort"
 	"strings"
 	"time"
@@ -25,7 +27,25 @@ type Kind string
 const (
 	KindText   Kind = "text"   // Text tab label
 	KindDesign Kind = "design" // Designer design
+	KindImage  Kind = "image"  // Image tab picture
+	KindCable  Kind = "cable"  // Cable tab label
 )
+
+// ImageLabel is an Image tab picture, stored at label resolution (it is
+// printed at 1 bit per dot anyway) with its conversion settings.
+type ImageLabel struct {
+	PNG       []byte `json:"png"`
+	Threshold uint8  `json:"threshold"`
+	Invert    bool   `json:"invert"`
+}
+
+// CableLabel is a Cable tab label.
+type CableLabel struct {
+	Text       string  `json:"text"`
+	Flag       bool    `json:"flag"` // flag style; false = wrap around
+	DiameterMM float64 `json:"diameterMM"`
+	Invert     bool    `json:"invert"`
+}
 
 // TextLabel is a Text tab label and its settings.
 type TextLabel struct {
@@ -46,6 +66,8 @@ type Item struct {
 	LabelSize string          `json:"labelSize"`
 	Text      *TextLabel      `json:"text,omitempty"`
 	Design    json.RawMessage `json:"design,omitempty"` // label.MarshalDocument output
+	Image     *ImageLabel     `json:"image,omitempty"`
+	Cable     *CableLabel     `json:"cable,omitempty"`
 	SavedAt   time.Time       `json:"savedAt"`
 }
 
@@ -213,8 +235,105 @@ func (it Item) Render(size tspl.LabelSize, text string) (image.Image, error) {
 			}
 		}
 		return label.Render(doc, size), nil
+	case KindImage:
+		if it.Image == nil {
+			return nil, fmt.Errorf("%q has no image", it.Name)
+		}
+		src, err := png.Decode(bytes.NewReader(it.Image.PNG))
+		if err != nil {
+			return nil, fmt.Errorf("%q: %w", it.Name, err)
+		}
+		// Apply the item's own threshold and invert, so the result prints
+		// the same with any settings.
+		mono := imaging.ToMonochrome(src, size.PixelW, size.PixelH, it.Image.Threshold, it.Image.Invert)
+		return imaging.PreviewMonochrome(mono, size.PixelW, size.PixelH), nil
+	case KindCable:
+		if it.Cable == nil {
+			return nil, fmt.Errorf("%q has no cable settings", it.Name)
+		}
+		c := *it.Cable
+		if text != "" {
+			c.Text = text
+		}
+		img, _, err := imaging.RenderCableLabel(c.Options(size), size.PixelW, size.PixelH)
+		return img, err
 	}
 	return nil, fmt.Errorf("%q has unknown kind %q", it.Name, it.Kind)
+}
+
+// Options are the cable renderer's options for a label of size.
+func (c CableLabel) Options(size tspl.LabelSize) imaging.CableLabel {
+	mode := imaging.CableWrap
+	if c.Flag {
+		mode = imaging.CableFlag
+	}
+	return imaging.CableLabel{Text: c.Text, Mode: mode, DiameterMM: c.DiameterMM, LabelLenMM: size.Height, Invert: c.Invert}
+}
+
+// NewImageLabel stores img (already fitted to the label) for an image item.
+func NewImageLabel(img image.Image, threshold uint8, invert bool) (*ImageLabel, error) {
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		return nil, err
+	}
+	return &ImageLabel{PNG: buf.Bytes(), Threshold: threshold, Invert: invert}, nil
+}
+
+// Title is a short description of the label's content, e.g. its text.
+func (it Item) Title() string {
+	first := func(s string) string {
+		s = strings.TrimSpace(s)
+		line, _, more := strings.Cut(s, "\n")
+		if more {
+			line += " …"
+		}
+		return line
+	}
+	switch it.Kind {
+	case KindText:
+		if it.Text != nil && strings.TrimSpace(it.Text.Text) != "" {
+			return first(it.Text.Text)
+		}
+	case KindCable:
+		if it.Cable != nil && strings.TrimSpace(it.Cable.Text) != "" {
+			return first(it.Cable.Text)
+		}
+	case KindDesign:
+		if doc, err := it.Document(); err == nil {
+			for _, el := range doc.Elements {
+				if te, ok := el.(*label.TextElement); ok && strings.TrimSpace(te.Text) != "" {
+					return first(te.Text)
+				}
+			}
+			return fmt.Sprintf("Design with %d element(s)", len(doc.Elements))
+		}
+	case KindImage:
+		return "Image"
+	}
+	return "Label"
+}
+
+// KindName is the kind as shown to the user.
+func (it Item) KindName() string {
+	switch it.Kind {
+	case KindDesign:
+		return "Designer"
+	case KindImage:
+		return "Image"
+	case KindCable:
+		return "Cable"
+	}
+	return "Text"
+}
+
+// SameLabel reports whether two items print the same label (ignoring name
+// and time), used to avoid duplicate history entries.
+func SameLabel(a, b Item) bool {
+	a.Name, b.Name = "", ""
+	a.SavedAt, b.SavedAt = time.Time{}, time.Time{}
+	ja, err1 := json.Marshal(a)
+	jb, err2 := json.Marshal(b)
+	return err1 == nil && err2 == nil && bytes.Equal(ja, jb)
 }
 
 // Starters are the templates a new library begins with.

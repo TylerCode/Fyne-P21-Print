@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"strings"
 	"time"
 
 	"fyne.io/fyne/v2"
@@ -12,16 +11,22 @@ import (
 	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
+
+	"nelko-print/internal/library"
 )
 
-// Text tab print history: every successful text print is remembered with
-// its settings, so it can be loaded again later.
+// Print history: every successful print, from any tab, is remembered as a
+// library item (same format as the Label library), so it can be opened
+// again later.
 const (
+	prefHistory = "history.v2"
+	// prefTextHistory is the old, Text-tab-only history; migrated on load.
 	prefTextHistory = "textHistory"
-	maxTextHistory  = 50
+	maxHistory      = 50
 )
 
-// textHistoryEntry is one printed text label and the settings it used.
+// textHistoryEntry is the Text tab's settings, as read from and restored to
+// its widgets (also the format of the old Text-tab-only history).
 type textHistoryEntry struct {
 	Text          string    `json:"text"`
 	LabelSize     string    `json:"labelSize"`
@@ -35,66 +40,69 @@ type textHistoryEntry struct {
 	PrintedAt     time.Time `json:"printedAt"`
 }
 
-// sameLabel reports whether two entries would print the same label.
-func (e textHistoryEntry) sameLabel(o textHistoryEntry) bool {
-	e.PrintedAt, o.PrintedAt = time.Time{}, time.Time{}
-	return e == o
-}
-
-// addToHistory puts e first, dropping an older identical entry and
-// keeping at most maxTextHistory entries.
-func addToHistory(list []textHistoryEntry, e textHistoryEntry) []textHistoryEntry {
-	out := []textHistoryEntry{e}
+// addToHistory puts it first, dropping an older entry for the same label
+// and keeping at most maxHistory entries.
+func addToHistory(list []library.Item, it library.Item) []library.Item {
+	out := []library.Item{it}
 	for _, old := range list {
-		if !old.sameLabel(e) && len(out) < maxTextHistory {
+		if !library.SameLabel(old, it) && len(out) < maxHistory {
 			out = append(out, old)
 		}
 	}
 	return out
 }
 
-func (a *App) loadTextHistory() []textHistoryEntry {
-	var list []textHistoryEntry
-	if s := a.fyneApp.Preferences().String(prefTextHistory); s != "" {
+func (a *App) loadHistory() []library.Item {
+	prefs := a.fyneApp.Preferences()
+	var list []library.Item
+	if s := prefs.String(prefHistory); s != "" {
 		_ = json.Unmarshal([]byte(s), &list) // corrupt data: start empty
+	}
+	// Migrate the old Text-tab-only history once.
+	if s := prefs.String(prefTextHistory); s != "" {
+		var old []textHistoryEntry
+		if json.Unmarshal([]byte(s), &old) == nil {
+			for _, e := range old {
+				list = append(list, library.Item{
+					Kind: library.KindText, LabelSize: e.LabelSize,
+					Text: textLabelFromEntry(e), SavedAt: e.PrintedAt,
+				})
+			}
+		}
+		if len(list) > maxHistory {
+			list = list[:maxHistory]
+		}
+		a.saveHistory(list)
+		prefs.RemoveValue(prefTextHistory)
 	}
 	return list
 }
 
-func (a *App) saveTextHistory(list []textHistoryEntry) {
+func (a *App) saveHistory(list []library.Item) {
 	b, err := json.Marshal(list)
 	if err != nil {
 		return
 	}
-	a.fyneApp.Preferences().SetString(prefTextHistory, string(b))
+	a.fyneApp.Preferences().SetString(prefHistory, string(b))
 }
 
-// recordTextPrint adds a successfully printed text label to the history.
-func (a *App) recordTextPrint(e textHistoryEntry) {
-	e.PrintedAt = time.Now()
-	a.saveTextHistory(addToHistory(a.loadTextHistory(), e))
+// recordPrint adds a successfully printed label to the history.
+func (a *App) recordPrint(it library.Item) {
+	it.SavedAt = time.Now()
+	a.saveHistory(addToHistory(a.loadHistory(), it))
 }
 
-// historyTitle is the list row text: the first line of the label text.
-func historyTitle(e textHistoryEntry) string {
-	first, _, more := strings.Cut(strings.TrimSpace(e.Text), "\n")
-	if more {
-		first += " …"
-	}
-	return first
+func historyDetail(it library.Item) string {
+	return fmt.Sprintf("%s · %s · %s", it.KindName(), it.LabelSize, it.SavedAt.Local().Format("2 Jan 2006, 15:04"))
 }
 
-func historyDetail(e textHistoryEntry) string {
-	return fmt.Sprintf("%s · %s · %s", e.LabelSize, e.Orientation, e.PrintedAt.Local().Format("2 Jan 2006, 15:04"))
-}
-
-// showTextHistory opens the history list. Tapping an entry loads it into
-// the Text tab via a.applyTextEntry; the bin icon removes it.
-func (a *App) showTextHistory() {
-	list := a.loadTextHistory()
+// showHistory opens the list of printed labels. Tapping one opens it in its
+// tab; the bin icon removes it.
+func (a *App) showHistory() {
+	list := a.loadHistory()
 	var d dialog.Dialog
 
-	empty := widget.NewLabel("No text labels printed yet. Labels you print from the Text tab appear here.")
+	empty := widget.NewLabel("No labels printed yet. Every label you print appears here.")
 	empty.Wrapping = fyne.TextWrapWord
 	empty.Alignment = fyne.TextAlignCenter
 
@@ -112,11 +120,11 @@ func (a *App) showTextHistory() {
 		func(i widget.ListItemID, o fyne.CanvasObject) {
 			row := o.(*fyne.Container)
 			texts := row.Objects[0].(*fyne.Container)
-			texts.Objects[0].(*widget.Label).SetText(historyTitle(list[i]))
+			texts.Objects[0].(*widget.Label).SetText(list[i].Title())
 			texts.Objects[1].(*widget.Label).SetText(historyDetail(list[i]))
 			row.Objects[1].(*widget.Button).OnTapped = func() {
 				list = append(list[:i:i], list[i+1:]...)
-				a.saveTextHistory(list)
+				a.saveHistory(list)
 				lst.UnselectAll()
 				lst.Refresh()
 				if len(list) == 0 {
@@ -126,10 +134,13 @@ func (a *App) showTextHistory() {
 		},
 	)
 	lst.OnSelected = func(i widget.ListItemID) {
-		e := list[i]
+		it := list[i]
 		d.Hide()
-		a.applyTextEntry(e)
-		a.statusLabel.SetText("Loaded from history: " + historyTitle(e))
+		if err := a.openLibraryItem(it); err != nil {
+			dialog.ShowError(err, a.window)
+			return
+		}
+		a.statusLabel.SetText("Opened from history: " + it.Title())
 	}
 	if len(list) > 0 {
 		empty.Hide()

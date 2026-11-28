@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
+	"image/png"
 	"strings"
 
 	"fyne.io/fyne/v2"
@@ -10,6 +12,7 @@ import (
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
+	"nelko-print/internal/imaging"
 	"nelko-print/internal/label"
 	"nelko-print/internal/library"
 )
@@ -51,7 +54,7 @@ func entryFromTextLabel(t *library.TextLabel, size string) textHistoryEntry {
 }
 
 // currentLibraryItem is the label on the active tab as a library item, or
-// an error if that tab can't be saved (Image and Cable tabs).
+// an error if there is nothing to save (e.g. no image loaded).
 func (a *App) currentLibraryItem(name string) (library.Item, error) {
 	switch a.activeTab {
 	case "Designer":
@@ -65,8 +68,25 @@ func (a *App) currentLibraryItem(name string) (library.Item, error) {
 	case "Text":
 		e := a.currentTextEntry()
 		return library.Item{Name: name, Kind: library.KindText, LabelSize: a.labelSize.Name, Text: textLabelFromEntry(e)}, nil
+	case "Image":
+		if a.loadedImg == nil {
+			return library.Item{}, fmt.Errorf("load an image first")
+		}
+		// Store at label resolution: it prints at 1 bit per dot anyway,
+		// and a photo would make the preferences file huge.
+		src := imaging.ResizeToFit(a.imageTabSource(), a.labelSize.PixelW, a.labelSize.PixelH)
+		il, err := library.NewImageLabel(src, a.threshold, a.invert)
+		if err != nil {
+			return library.Item{}, err
+		}
+		return library.Item{Name: name, Kind: library.KindImage, LabelSize: a.labelSize.Name, Image: il}, nil
+	case "Cable":
+		c := a.cable
+		return library.Item{Name: name, Kind: library.KindCable, LabelSize: a.labelSize.Name, Cable: &library.CableLabel{
+			Text: c.entry.Text, Flag: c.mode == imaging.CableFlag, DiameterMM: c.diameterMM, Invert: c.invert,
+		}}, nil
 	}
-	return library.Item{}, fmt.Errorf("labels from the %s tab can't be saved; use the Designer or Text tab", a.activeTab)
+	return library.Item{}, fmt.Errorf("labels from the %s tab can't be saved", a.activeTab)
 }
 
 // openLibraryItem shows a saved label in its tab for editing or printing.
@@ -88,6 +108,26 @@ func (a *App) openLibraryItem(it library.Item) error {
 		}
 		a.tabs.Select(a.tabItems["Text"])
 		a.applyTextEntry(entryFromTextLabel(it.Text, it.Size(a.labelSize).Name))
+	case library.KindImage:
+		if it.Image == nil {
+			return fmt.Errorf("%q has no image", it.Name)
+		}
+		img, err := png.Decode(bytes.NewReader(it.Image.PNG))
+		if err != nil {
+			return err
+		}
+		a.sizeSelect.SetSelected(it.Size(a.labelSize).Name)
+		a.loadedImg = img
+		a.applyImageSettings(it.Image.Threshold, it.Image.Invert)
+		a.tabs.Select(a.tabItems["Image"]) // renders the loaded image
+		a.refreshActivePreview()
+	case library.KindCable:
+		if it.Cable == nil {
+			return fmt.Errorf("%q has no cable settings", it.Name)
+		}
+		a.sizeSelect.SetSelected(it.Size(a.labelSize).Name)
+		a.tabs.Select(a.tabItems["Cable"])
+		a.cable.apply(*it.Cable)
 	default:
 		return fmt.Errorf("%q has an unknown kind", it.Name)
 	}
@@ -96,11 +136,7 @@ func (a *App) openLibraryItem(it library.Item) error {
 }
 
 func libraryDetail(it library.Item) string {
-	kind := "Text"
-	if it.Kind == library.KindDesign {
-		kind = "Designer"
-	}
-	return fmt.Sprintf("%s · %s · %s", kind, it.LabelSize, it.SavedAt.Local().Format("2 Jan 2006"))
+	return fmt.Sprintf("%s · %s · %s", it.KindName(), it.LabelSize, it.SavedAt.Local().Format("2 Jan 2006"))
 }
 
 // showLibrary opens the label library: save the current label under a
@@ -193,7 +229,7 @@ func (a *App) showLibrary() {
 		}, a.window)
 	})
 
-	hint := widget.NewLabel("Saves the label on the Designer or Text tab. Saved names work as templates on the command line: nelko-print --template NAME --text \"…\"")
+	hint := widget.NewLabel("Saves the label on the current tab. Saved names work as templates on the command line: nelko-print --template NAME --text \"…\"")
 	hint.Wrapping = fyne.TextWrapWord
 	top := container.NewVBox(container.NewBorder(nil, nil, nil, save, nameEntry), hint)
 	bottom := container.NewHBox(open, rename, del)

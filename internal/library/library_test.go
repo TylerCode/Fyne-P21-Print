@@ -1,6 +1,8 @@
 package library
 
 import (
+	"image"
+	"image/color"
 	"testing"
 
 	"nelko-print/internal/tspl"
@@ -59,5 +61,45 @@ func TestRoundTripAndStartersRender(t *testing.T) {
 	}
 	if empty, err := Parse(""); err != nil || len(empty.Items) != 0 {
 		t.Error("empty data should give an empty library")
+	}
+}
+
+func TestImageAndCableItemsRender(t *testing.T) {
+	size := tspl.Label14x40
+	src := image.NewGray(image.Rect(0, 0, 96, 284))
+	for y := 100; y < 180; y++ {
+		for x := 20; x < 76; x++ {
+			src.SetGray(x, y, color.Gray{0})
+		}
+	}
+	il, err := NewImageLabel(src, 128, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := []Item{
+		{Name: "pic", Kind: KindImage, Image: il},
+		{Name: "usb", Kind: KindCable, Cable: &CableLabel{Text: "USB-C", DiameterMM: 4}},
+	}
+	for _, it := range items {
+		img, err := it.Render(size, "")
+		if err != nil {
+			t.Fatalf("%s: %v", it.Name, err)
+		}
+		if b := img.Bounds(); b.Dx() != size.PixelW || b.Dy() != size.PixelH {
+			t.Errorf("%s: %v", it.Name, b)
+		}
+	}
+	if items[1].Title() != "USB-C" || items[0].Title() != "Image" {
+		t.Errorf("titles: %q %q", items[1].Title(), items[0].Title())
+	}
+	a := Item{Name: "x", Kind: KindText, Text: &TextLabel{Text: "Hi"}}
+	b := a
+	b.Name = "y"
+	if !SameLabel(a, b) {
+		t.Error("same content with different names should be the same label")
+	}
+	b.Text = &TextLabel{Text: "Ho"}
+	if SameLabel(a, b) {
+		t.Error("different text should differ")
 	}
 }

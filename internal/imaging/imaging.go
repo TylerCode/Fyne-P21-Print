@@ -132,3 +132,6 @@ func PreviewMonochrome(data []byte, width, height int) image.Image {
 
 	return img
 }
+
+// ResizeToFit scales img to fit within w x h, keeping its aspect ratio.
+func ResizeToFit(img image.Image, w, h int) image.Image { return resizeToFit(img, w, h) }

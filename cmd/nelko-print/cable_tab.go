@@ -9,6 +9,7 @@ import (
 	"fyne.io/fyne/v2/widget"
 
 	"nelko-print/internal/imaging"
+	"nelko-print/internal/library"
 )
 
 // cablePresets are typical outer diameters; the layout tolerates +-1 mm, so
@@ -29,6 +30,7 @@ const customCable = "Custom size..."
 type cableTab struct {
 	entry      *widget.Entry
 	info       *widget.Label
+	apply      func(library.CableLabel) // restores a saved cable label
 	mode       imaging.CableMode
 	diameterMM float64
 	invert     bool
@@ -93,6 +95,28 @@ func (a *App) buildCableTab() fyne.CanvasObject {
 		c.invert = b
 		a.updateCablePreview()
 	})
+
+	// Restore a saved label through the widgets, so their callbacks keep
+	// the settings and preview in sync.
+	c.apply = func(l library.CableLabel) {
+		preset := customCable
+		for _, p := range cablePresets {
+			if p.mm == l.DiameterMM {
+				preset = p.name
+			}
+		}
+		cableType.SetSelected(preset)
+		if preset == customCable {
+			diameter.SetText(strconv.FormatFloat(l.DiameterMM, 'g', -1, 64))
+		}
+		if l.Flag {
+			mode.SetSelected("Flag")
+		} else {
+			mode.SetSelected("Wrap")
+		}
+		invert.SetChecked(l.Invert)
+		c.entry.SetText(l.Text)
+	}
 
 	c.info = widget.NewLabel("")
 	c.info.Wrapping = fyne.TextWrapWord

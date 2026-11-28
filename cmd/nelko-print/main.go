@@ -98,10 +98,11 @@ type App struct {
 	textOrientationName string // Text tab orientation dropdown value
 
 	// Print history (history.go), set up with the Text tab widgets.
-	currentTextEntry func() textHistoryEntry
-	applyTextEntry   func(textHistoryEntry)
-	textInvert       bool
-	wordBreakOnly    bool
+	currentTextEntry   func() textHistoryEntry
+	applyTextEntry     func(textHistoryEntry)
+	applyImageSettings func(threshold uint8, invert bool)
+	textInvert         bool
+	wordBreakOnly      bool
 
 	// Cable mode
 	cable cableTab
@@ -375,6 +376,10 @@ func (a *App) buildUI() fyne.CanvasObject {
 		a.updatePreview()
 	})
 	invertCheck.SetChecked(a.invert)
+	a.applyImageSettings = func(threshold uint8, invert bool) {
+		thresholdSlider.SetValue(float64(threshold))
+		invertCheck.SetChecked(invert)
+	}
 
 	loadBtn := widget.NewButton("Load Image", func() {
 		a.loadImage()
@@ -512,16 +517,12 @@ func (a *App) buildUI() fyne.CanvasObject {
 		wordBreakCheck.SetChecked(e.WordBreakOnly)
 		a.textEntry.SetText(e.Text)
 	}
-	historyBtn := widget.NewButtonWithIcon("History…", theme.HistoryIcon(), func() {
-		a.showTextHistory()
-	})
 
 	textTab := container.NewVBox(
 		// Label-icon picker next to the text (emoji render in the preview
 		// and print; Fyne's text field itself may show them as boxes).
 		container.NewBorder(nil, nil, nil, a.emojiPickerButton(a.textEntry), a.textEntry),
 		textSettings,
-		container.NewHBox(historyBtn),
 	)
 
 	// === TABS ===
@@ -570,7 +571,10 @@ func (a *App) buildUI() fyne.CanvasObject {
 		densityScale,
 		widget.NewLabel("Copies"),
 		copiesEntry,
-		widget.NewButtonWithIcon("Label library…", theme.StorageIcon(), a.showLibrary),
+		// Saved labels and printed labels, side by side.
+		container.NewGridWithColumns(2,
+			widget.NewButtonWithIcon("Label library…", theme.StorageIcon(), a.showLibrary),
+			widget.NewButtonWithIcon("History…", theme.HistoryIcon(), a.showHistory)),
 		widget.NewSeparator(),
 		a.printBtn,
 	)
@@ -999,12 +1003,9 @@ func (a *App) print() {
 	// Build print job
 	job := tspl.BuildPrintJob(a.labelSize, a.density, bitmap, a.copies)
 
-	// Text tab prints go into the history once they succeed.
-	var historyEntry *textHistoryEntry
-	if a.activeTab == "Text" && a.currentTextEntry != nil {
-		e := a.currentTextEntry()
-		historyEntry = &e
-	}
+	// Every print goes into the history once it succeeds (captured now,
+	// before the user changes anything).
+	historyItem, historyErr := a.currentLibraryItem("")
 
 	// Send to printer
 	a.statusLabel.SetText("Printing...")
@@ -1018,8 +1019,8 @@ func (a *App) print() {
 			dialog.ShowError(err, a.window)
 		} else {
 			a.statusLabel.SetText("Print complete!")
-			if historyEntry != nil {
-				a.recordTextPrint(*historyEntry)
+			if historyErr == nil {
+				a.recordPrint(historyItem)
 			}
 		}
 		if a.currentPrinter() != nil {
