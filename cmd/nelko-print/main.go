@@ -35,7 +35,7 @@ import (
 var appIcon []byte
 
 const (
-	AppVersion = "2.0.0"
+	AppVersion = "2.0.1"
 	AppName    = "Nelko P21 Print"
 )
 
@@ -129,6 +129,8 @@ type App struct {
 	tabItems     map[string]*container.TabItem // by title, for opening saved labels
 	designCanvas *labelCanvas
 	designProps  *fyne.Container
+	// designTextEntry is the selected text element's text field, if any.
+	designTextEntry *widget.Entry
 }
 
 func main() {

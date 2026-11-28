@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"image"
 	"image/color"
 	"math"
 
@@ -354,6 +355,11 @@ type draggableHandle struct {
 	c    *labelCanvas
 	kind handleKind
 	col  color.Color
+
+	// free is the size the resize drag has reached without the Shift
+	// constraint, so letting go of Shift mid-drag resizes freely again.
+	free     label.Rect
+	dragging bool
 }
 
 func newDraggableHandle(c *labelCanvas, kind handleKind, col color.Color) *draggableHandle {
@@ -378,8 +384,15 @@ func (h *draggableHandle) Dragged(e *fyne.DragEvent) {
 	}
 	b := el.Bounds()
 	if h.kind == handleResize {
-		b.W += float64(e.Dragged.DX) / h.c.scale
-		b.H += float64(e.Dragged.DY) / h.c.scale
+		if !h.dragging {
+			h.free, h.dragging = b, true
+		}
+		h.free.W += float64(e.Dragged.DX) / h.c.scale
+		h.free.H += float64(e.Dragged.DY) / h.c.scale
+		b.W, b.H = h.free.W, h.free.H
+		if img, ok := el.(*label.ImageElement); ok && shiftHeld() {
+			b.W, b.H = keepAspect(b.W, b.H, img.Src.Bounds().Size())
+		}
 		if b.W < 8 {
 			b.W = 8
 		}
@@ -403,7 +416,27 @@ func (h *draggableHandle) Dragged(e *fyne.DragEvent) {
 	h.c.renderWidget(el)
 	h.c.layoutOverlay()
 }
-func (h *draggableHandle) DragEnd() { h.c.endDrag() }
+func (h *draggableHandle) DragEnd() {
+	h.dragging = false
+	h.c.endDrag()
+}
+
+// shiftHeld reports whether a Shift key is down right now.
+func shiftHeld() bool {
+	d, ok := fyne.CurrentApp().Driver().(desktop.Driver)
+	return ok && d.CurrentKeyModifiers()&fyne.KeyModifierShift != 0
+}
+
+// keepAspect is the size with the shape of src that the pointer would
+// reach: the larger of the two scales, so the box follows whichever side
+// the drag has moved further.
+func keepAspect(w, h float64, src image.Point) (float64, float64) {
+	if src.X <= 0 || src.Y <= 0 {
+		return w, h
+	}
+	s := max(w/float64(src.X), h/float64(src.Y))
+	return s * float64(src.X), s * float64(src.Y)
+}
 
 var _ fyne.Draggable = (*draggableHandle)(nil)
 

@@ -41,6 +41,12 @@ func (a *App) buildDesignerTab() fyne.CanvasObject {
 	addText := widget.NewButton("+ Text", func() {
 		a.designCanvas.Add(label.NewText("Text"))
 		a.refreshDesignerProps()
+		// Ready to type: focused, with the placeholder selected so typing
+		// replaces it.
+		if e := a.designTextEntry; e != nil {
+			a.window.Canvas().Focus(e)
+			e.TypedShortcut(&fyne.ShortcutSelectAll{})
+		}
 	})
 	addBarcode := widget.NewButton("+ Barcode", func() {
 		a.designCanvas.Add(label.NewBarcode(label.Aztec, "12345"))
@@ -77,9 +83,24 @@ func (a *App) buildDesignerTab() fyne.CanvasObject {
 		container.NewHScroll(toolbar),
 		container.NewStack(reserve, a.designProps),
 		nil, nil,
-		a.designCanvas, // scales itself to the available space, no scrolling
+		// Scales itself to the available space, no scrolling. Clipped, as
+		// an element may reach past the label and the canvas; it was drawn
+		// over the rest of the window.
+		newClipKeepMin(a.designCanvas),
 	)
 }
+
+// clipKeepMin is a container.Clip that keeps its content's minimum size;
+// Clip's own is 1x1, which let the window shrink until the label was cut off.
+type clipKeepMin struct {
+	*container.Clip
+}
+
+func newClipKeepMin(content fyne.CanvasObject) *clipKeepMin {
+	return &clipKeepMin{container.NewClip(content)}
+}
+
+func (c *clipKeepMin) MinSize() fyne.Size { return c.Content.MinSize() }
 
 // renderDesignPreview re-renders the label into the shared preview without
 // touching the property strip (so it is safe to call from a property's
@@ -215,6 +236,7 @@ func designPropsHeight() float32 {
 // refreshDesignerProps rebuilds the property strip for the selected element.
 func (a *App) refreshDesignerProps() {
 	sel := a.designCanvas.Selected()
+	a.designTextEntry = nil
 	if sel == nil {
 		hint := widget.NewLabel("Select an element to edit")
 		if len(a.designDoc.Elements) > 0 {
@@ -234,6 +256,7 @@ func (a *App) refreshDesignerProps() {
 		entry := widget.NewEntry()
 		entry.SetText(el.Text)
 		entry.OnChanged = func(s string) { el.Text = s; a.designCanvas.Rebuild(); a.renderDesignPreview() }
+		a.designTextEntry = entry
 		fontSlider := widget.NewSlider(6, 72)
 		fontSlider.Value = el.FontSize
 		fontSlider.OnChanged = func(f float64) { el.FontSize = f; a.designCanvas.Rebuild(); a.renderDesignPreview() }

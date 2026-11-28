@@ -23,3 +23,16 @@ func TestNewDesignerImageFitsLabel(t *testing.T) {
 		t.Errorf("stored image %v, want at most %d px", s, maxDesignerImagePx)
 	}
 }
+
+func TestKeepAspect(t *testing.T) {
+	src := image.Pt(200, 100) // 2:1
+	for _, c := range []struct{ w, h, ww, wh float64 }{
+		{300, 100, 300, 150}, // dragged mostly right: width leads
+		{100, 120, 240, 120}, // dragged mostly down: height leads
+		{200, 100, 200, 100}, // already 2:1
+	} {
+		if w, h := keepAspect(c.w, c.h, src); w != c.ww || h != c.wh {
+			t.Errorf("keepAspect(%v, %v) = %v, %v; want %v, %v", c.w, c.h, w, h, c.ww, c.wh)
+		}
+	}
+}
