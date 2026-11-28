@@ -58,7 +58,7 @@ func CheckPrivilegeHelper() string {
 func EstablishRFCOMM(mac string, channel int, statusCallback func(string)) (*RFCOMMConnection, error) {
 	// On macOS, 'mac' is actually the device path (e.g., /dev/cu.NelkoP21).
 	if statusCallback != nil {
-		statusCallback(fmt.Sprintf("Using port %s...", mac))
+		statusCallback(fmt.Sprintf("Using port %s…", mac))
 	}
 
 	if !strings.HasPrefix(mac, "/dev/") {

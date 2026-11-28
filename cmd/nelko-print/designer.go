@@ -48,13 +48,14 @@ func (a *App) buildDesignerTab() fyne.CanvasObject {
 		a.refreshDesignerProps()
 	})
 	addImage := widget.NewButton("+ Image", func() { a.designerLoadImage() })
-	delBtn := widget.NewButton("Delete", func() {
+	delBtn := widget.NewButtonWithIcon("", theme.DeleteIcon(), func() {
 		a.designCanvas.DeleteSelected()
 		a.refreshDesignerProps()
 	})
-	saveBtn := widget.NewButton("Save", func() { a.designerSave() })
-	loadBtn := widget.NewButton("Load", func() { a.designerLoad() })
-	exportBtn := widget.NewButton("Export PNG", func() { a.designerExportPNG() })
+	// "…" marks buttons that open a dialog, as everywhere in the app.
+	saveBtn := widget.NewButton("Save…", func() { a.designerSave() })
+	loadBtn := widget.NewButton("Load…", func() { a.designerLoad() })
+	exportBtn := widget.NewButton("Export…", func() { a.designerExportPNG() })
 
 	dupBtn := widget.NewButtonWithIcon("", theme.ContentCopyIcon(), func() {
 		a.designCanvas.DuplicateSelected()
@@ -189,7 +190,7 @@ func (a *App) refreshDesignerProps() {
 		content = widget.NewForm(
 			widget.NewFormItem("Text", container.NewBorder(nil, nil, nil, a.emojiPickerButton(entry), entry)),
 			widget.NewFormItem("Font", fontSel),
-			widget.NewFormItem("Size", fontSlider),
+			widget.NewFormItem("Font size", valueSlider(fontSlider, "%.0f pt")),
 			widget.NewFormItem("Align", alignSel),
 			widget.NewFormItem("", inv),
 		)
@@ -212,9 +213,9 @@ func (a *App) refreshDesignerProps() {
 			a.renderDesignPreview()
 		})
 		kinds.SetSelected(barcodeKindName(el.Kind))
-		content = widget.NewForm(
-			widget.NewFormItem("Type", kinds),
+		content = widget.NewForm( // content first, as on every tab
 			widget.NewFormItem("Data", data),
+			widget.NewFormItem("Type", kinds),
 		)
 	case *label.ImageElement:
 		thr := widget.NewSlider(0, 255)
@@ -223,24 +224,24 @@ func (a *App) refreshDesignerProps() {
 		inv := widget.NewCheck("Invert", func(b bool) { el.Invert = b; a.designCanvas.Rebuild(); a.renderDesignPreview() })
 		inv.SetChecked(el.Invert)
 		content = widget.NewForm(
-			widget.NewFormItem("Threshold", thr),
+			widget.NewFormItem("Threshold", valueSlider(thr, "%.0f")),
 			widget.NewFormItem("", inv),
 		)
 	case *label.ShapeElement:
-		kinds := widget.NewSelect([]string{"Line", "Rectangle", "FilledRect"}, func(s string) {
+		kinds := widget.NewSelect([]string{"Line", "Rectangle", "Filled rectangle"}, func(s string) {
 			switch s {
 			case "Line":
 				el.Kind = label.Line
 			case "Rectangle":
 				el.Kind = label.Rectangle
-			case "FilledRect":
+			case "Filled rectangle":
 				el.Kind = label.FilledRect
 			}
 			a.designCanvas.Rebuild()
 			a.renderDesignPreview()
 		})
 		kinds.SetSelected(shapeKindName(el.Kind))
-		content = widget.NewForm(widget.NewFormItem("Shape", kinds))
+		content = widget.NewForm(widget.NewFormItem("Type", kinds))
 	default:
 		content = widget.NewLabel("No properties")
 	}
@@ -268,8 +269,8 @@ func (a *App) boundsForm(el label.Element) fyne.CanvasObject {
 		widget.NewFormItem("Element", a.elementSelector(el)),
 		widget.NewFormItem("X (px)", field(b.X, -1000, 1000, func(r *label.Rect, v float64) { r.X = v })),
 		widget.NewFormItem("Y (px)", field(b.Y, -1000, 1000, func(r *label.Rect, v float64) { r.Y = v })),
-		widget.NewFormItem("Width", field(b.W, 8, 1200, func(r *label.Rect, v float64) { r.W = v })),
-		widget.NewFormItem("Height", field(b.H, 8, 1200, func(r *label.Rect, v float64) { r.H = v })),
+		widget.NewFormItem("Width (px)", field(b.W, 8, 1200, func(r *label.Rect, v float64) { r.W = v })),
+		widget.NewFormItem("Height (px)", field(b.H, 8, 1200, func(r *label.Rect, v float64) { r.H = v })),
 	)
 }
 
@@ -360,6 +361,6 @@ func shapeKindName(k label.ShapeKind) string {
 	case label.Rectangle:
 		return "Rectangle"
 	default:
-		return "FilledRect"
+		return "Filled rectangle"
 	}
 }

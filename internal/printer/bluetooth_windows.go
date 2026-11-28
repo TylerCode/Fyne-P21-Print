@@ -212,7 +212,7 @@ func CheckPrivilegeHelper() string {
 func EstablishRFCOMM(mac string, channel int, statusCallback func(string)) (*RFCOMMConnection, error) {
 	// On Windows, 'mac' is actually the COM port (e.g., "COM3")
 	if statusCallback != nil {
-		statusCallback(fmt.Sprintf("Using port %s...", mac))
+		statusCallback(fmt.Sprintf("Using port %s…", mac))
 	}
 
 	// Verify the port exists

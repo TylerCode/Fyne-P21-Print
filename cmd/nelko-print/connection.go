@@ -205,7 +205,7 @@ func (a *App) connectBluetooth() {
 	}
 	dev := *device
 	id := a.beginSession()
-	a.showConnecting(connClassic, fmt.Sprintf("Connecting to %s...", dev.Name))
+	a.showConnecting(connClassic, fmt.Sprintf("Connecting to %s…", dev.Name))
 	go func() {
 		conn, err := printer.EstablishRFCOMM(dev.MAC, 1, func(status string) {
 			a.onSession(id, func() { a.statusLabel.SetText(status) })
@@ -258,7 +258,7 @@ func (a *App) connectBLE() {
 func (a *App) connectBLEDevice(device printer.BluetoothDevice, showErrors bool) bool {
 	id := a.beginSession()
 	a.onSession(id, func() {
-		a.showConnecting(connBLE, fmt.Sprintf("Connecting to %s over Bluetooth LE...", device.Name))
+		a.showConnecting(connBLE, fmt.Sprintf("Connecting to %s over Bluetooth LE…", device.Name))
 	})
 	p, err := ble.ConnectBLE(device.MAC, 20*time.Second)
 	if err != nil {

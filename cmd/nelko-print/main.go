@@ -97,8 +97,9 @@ type App struct {
 
 	// Remembered settings (settings.go).
 	saver               settingsSaver
-	savedText           string // Text tab text restored at start
-	textOrientationName string // Text tab orientation dropdown value
+	savedText           string              // Text tab text restored at start
+	savedCable          *library.CableLabel // Cable tab restored at start
+	textOrientationName string              // Text tab orientation dropdown value
 
 	// Print history (history.go), set up with the Text tab widgets.
 	currentTextEntry   func() textHistoryEntry
@@ -301,7 +302,7 @@ func (a *App) buildUI() fyne.CanvasObject {
 	a.portSelect = widget.NewSelect([]string{}, func(s string) {})
 	a.refreshPorts()
 
-	manualConnectBtn := widget.NewButton("Connect Port", func() {
+	manualConnectBtn := widget.NewButton("Connect", func() {
 		a.connectManualPort()
 	})
 
@@ -400,6 +401,26 @@ func (a *App) buildUI() fyne.CanvasObject {
 	a.printBtn.Disable()
 
 	// === IMAGE TAB ===
+	// Settings in the order all tabs use: content, orientation, then how it
+	// prints (threshold), Invert last.
+	loadBtn := widget.NewButtonWithIcon("Load image…", theme.FolderOpenIcon(), func() {
+		a.loadImage()
+	})
+
+	// Auto-rotate turns an image a quarter turn when that fills the label
+	// better (see imaging.RotateToFit); Original prints it as loaded.
+	const imageOriginal = "Original"
+	imageOrientation := widget.NewSelect([]string{library.AutoRotate, imageOriginal}, func(s string) {
+		a.autoRotate = s == library.AutoRotate
+		a.settingsChanged()
+		a.refreshActivePreview()
+	})
+	if a.autoRotate {
+		imageOrientation.SetSelected(library.AutoRotate)
+	} else {
+		imageOrientation.SetSelected(imageOriginal)
+	}
+
 	thresholdSlider := widget.NewSlider(0, 255)
 	thresholdSlider.Value = float64(a.threshold)
 	thresholdSlider.OnChanged = func(f float64) {
@@ -407,13 +428,6 @@ func (a *App) buildUI() fyne.CanvasObject {
 		a.settingsChanged()
 		a.updatePreview()
 	}
-
-	autoRotateCheck := widget.NewCheck("Auto-rotate to fit label", func(b bool) {
-		a.autoRotate = b
-		a.settingsChanged()
-		a.refreshActivePreview()
-	})
-	autoRotateCheck.SetChecked(a.autoRotate)
 
 	invertCheck := widget.NewCheck("Invert", func(b bool) {
 		a.invert = b
@@ -426,24 +440,18 @@ func (a *App) buildUI() fyne.CanvasObject {
 		invertCheck.SetChecked(invert)
 	}
 
-	loadBtn := widget.NewButton("Load Image", func() {
-		a.loadImage()
-	})
-
-	imageSettings := widget.NewForm(
-		widget.NewFormItem("Threshold", thresholdSlider),
-		widget.NewFormItem("", invertCheck),
-		widget.NewFormItem("", autoRotateCheck),
-	)
-
 	imageTab := container.NewVBox(
 		loadBtn,
-		imageSettings,
+		widget.NewForm(
+			widget.NewFormItem("Orientation", imageOrientation),
+			widget.NewFormItem("Threshold", valueSlider(thresholdSlider, "%.0f")),
+			widget.NewFormItem("", invertCheck),
+		),
 	)
 
 	// === TEXT TAB ===
 	a.textEntry = widget.NewMultiLineEntry()
-	a.textEntry.SetPlaceHolder("Enter label text...")
+	a.textEntry.SetPlaceHolder("Label text…")
 	a.textEntry.SetMinRowsVisible(3)
 	a.textEntry.OnChanged = func(s string) {
 		a.updateTextPreview()
@@ -483,44 +491,44 @@ func (a *App) buildUI() fyne.CanvasObject {
 	})
 	wordBreakCheck.SetChecked(a.wordBreakOnly)
 
-	// When checked, the slider is ignored and the largest size that fits
-	// the label is used instead.
+	// The font size slider is off while "fit" picks the largest size that
+	// fits the label.
+	fontSizeSlider := widget.NewSlider(4, 72)
+	fontSizeSlider.Value = a.fontSize
+	fontSizeSlider.OnChanged = func(f float64) {
+		a.fontSize = f
+		a.settingsChanged()
+		a.updateTextPreview()
+	}
 	fitTextCheck := widget.NewCheck("Fit text size to label", func(b bool) {
 		a.fitText = b
+		// Shrinking instead of splitting only applies while fitting.
+		if b {
+			fontSizeSlider.Disable()
+			wordBreakCheck.Enable()
+		} else {
+			fontSizeSlider.Enable()
+			wordBreakCheck.Disable()
+		}
 		a.settingsChanged()
 		a.updateTextPreview()
 	})
 	fitTextCheck.SetChecked(a.fitText)
+	if a.fitText {
+		fontSizeSlider.Disable()
+	} else {
+		wordBreakCheck.Disable()
+	}
 
 	// Side padding keeps the text clear of the label's ends (in reading
 	// direction). Remembered between launches.
 	a.textPaddingMM = a.fyneApp.Preferences().FloatWithFallback(prefTextPadding, defaultTextPaddingMM)
-	paddingLabel := widget.NewLabel("")
-	setPaddingLabel := func() {
-		paddingLabel.SetText(fmt.Sprintf("%.1f mm", a.textPaddingMM))
-	}
-	setPaddingLabel()
 	paddingSlider := widget.NewSlider(0, 10)
 	paddingSlider.Step = 0.5
 	paddingSlider.Value = a.textPaddingMM
 	paddingSlider.OnChanged = func(v float64) {
 		a.textPaddingMM = v
 		a.fyneApp.Preferences().SetFloat(prefTextPadding, v)
-		setPaddingLabel()
-		a.updateTextPreview()
-	}
-
-	// Fyne 2.4 sliders cannot be disabled, so moving the slider is taken as
-	// choosing a manual size and unticks "fit".
-	fontSizeSlider := widget.NewSlider(4, 72)
-	fontSizeSlider.Value = a.fontSize
-	fontSizeSlider.OnChanged = func(f float64) {
-		a.fontSize = f
-		a.settingsChanged()
-		if a.fitText {
-			fitTextCheck.SetChecked(false) // re-renders via its callback
-			return
-		}
 		a.updateTextPreview()
 	}
 
@@ -536,15 +544,17 @@ func (a *App) buildUI() fyne.CanvasObject {
 	})
 	alignSelect.SetSelected(a.textAlign)
 
+	// The order all tabs use: orientation, font and size, alignment and
+	// padding, Invert last (the Designer's text and the Cable tab follow it).
 	textSettings := widget.NewForm(
 		widget.NewFormItem("Orientation", orientationSelect),
-		widget.NewFormItem("Align", alignSelect),
 		widget.NewFormItem("Font", fontSelect),
-		widget.NewFormItem("Font Size", fontSizeSlider),
+		widget.NewFormItem("Font size", valueSlider(fontSizeSlider, "%.0f pt")),
 		widget.NewFormItem("", fitTextCheck),
-		widget.NewFormItem("Side padding", container.NewBorder(nil, nil, nil, paddingLabel, paddingSlider)),
-		widget.NewFormItem("", textInvertCheck),
 		widget.NewFormItem("", wordBreakCheck),
+		widget.NewFormItem("Align", alignSelect),
+		widget.NewFormItem("Side padding", valueSlider(paddingSlider, "%.1f mm")),
+		widget.NewFormItem("", textInvertCheck),
 	)
 
 	// Snapshot of the Text tab, recorded in the history when it prints.
@@ -571,7 +581,7 @@ func (a *App) buildUI() fyne.CanvasObject {
 			e.FontName = fonts.Regular // entries saved before fonts existed
 		}
 		fontSelect.SetSelected(e.FontName)
-		fontSizeSlider.SetValue(e.FontSize) // unticks "fit"; set it after
+		fontSizeSlider.SetValue(e.FontSize)
 		fitTextCheck.SetChecked(e.FitText)
 		paddingSlider.SetValue(e.PaddingMM)
 		if e.Align == "" {
@@ -639,8 +649,8 @@ func (a *App) buildUI() fyne.CanvasObject {
 		copiesNote,
 		// Saved labels and printed labels, side by side.
 		container.NewGridWithColumns(2,
-			widget.NewButtonWithIcon("Label library…", theme.StorageIcon(), a.showLibrary),
-			widget.NewButtonWithIcon("History…", theme.HistoryIcon(), a.showHistory)),
+			widget.NewButtonWithIcon("History…", theme.HistoryIcon(), a.showHistory),
+			widget.NewButtonWithIcon("Label library…", theme.StorageIcon(), a.showLibrary)),
 		widget.NewSeparator(),
 		a.printBtn,
 	)
@@ -666,7 +676,7 @@ func (a *App) buildUI() fyne.CanvasObject {
 // row. Listing can be slow, so call it from a goroutine; the UI is updated
 // on the main thread.
 func (a *App) refreshBluetoothDevices() {
-	fyne.Do(func() { a.statusLabel.SetText("Scanning for paired devices...") })
+	fyne.Do(func() { a.statusLabel.SetText("Scanning for paired devices…") })
 
 	devices, err := printer.ListPairedBluetoothDevices()
 	fyne.Do(func() {
@@ -809,7 +819,7 @@ func (a *App) scanBLEDevices(autoConnect bool) {
 	}
 
 	done := a.showScanProgress()
-	a.showBLEScanState("Bluetooth LE: scanning…", "Scanning for Bluetooth LE printers...")
+	a.showBLEScanState("Bluetooth LE: scanning…", "Scanning for Bluetooth LE printers…")
 
 	devices, err := ble.ScanBLEDevices(bleScanDuration)
 	done()
@@ -1114,7 +1124,7 @@ func (a *App) print() {
 	historyItem, historyErr := a.currentLibraryItem("")
 
 	// Send to printer
-	a.statusLabel.SetText("Printing...")
+	a.statusLabel.SetText("Printing…")
 	a.printBtn.Disable()
 
 	go func() {

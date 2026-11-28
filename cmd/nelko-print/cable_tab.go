@@ -24,7 +24,7 @@ var cablePresets = []struct {
 	{"HDMI / power cord (7.5 mm)", 7.5},
 }
 
-const customCable = "Custom size..."
+const customCable = "Custom size…"
 
 // cableTab holds the Cable tab's widgets and settings.
 type cableTab struct {
@@ -46,7 +46,7 @@ func (a *App) buildCableTab() fyne.CanvasObject {
 	c.diameterMM = cablePresets[0].mm
 
 	c.entry = widget.NewMultiLineEntry()
-	c.entry.SetPlaceHolder("Cable label text...")
+	c.entry.SetPlaceHolder("Cable label text…")
 	c.entry.SetMinRowsVisible(2)
 	c.entry.OnChanged = func(string) { a.updateCablePreview() }
 
@@ -141,6 +141,9 @@ func (a *App) buildCableTab() fyne.CanvasObject {
 
 	c.info = widget.NewLabel("")
 	c.info.Wrapping = fyne.TextWrapWord
+	if a.savedCable != nil { // remembered from the last session
+		c.apply(*a.savedCable)
+	}
 
 	form := widget.NewForm(
 		widget.NewFormItem("Cable", container.NewVBox(cableType, diameter)),
@@ -152,6 +155,7 @@ func (a *App) buildCableTab() fyne.CanvasObject {
 }
 
 func (a *App) updateCablePreview() {
+	a.settingsChanged() // every Cable tab change comes through here
 	if a.activeTab != "Cable" {
 		return
 	}

@@ -151,7 +151,7 @@ func EstablishRFCOMM(mac string, channel int, statusCallback func(string)) (*RFC
 	stdout, _ := cmd.StdoutPipe()
 
 	if statusCallback != nil {
-		statusCallback(fmt.Sprintf("Connecting to %s...", mac))
+		statusCallback(fmt.Sprintf("Connecting to %s…", mac))
 	}
 
 	if err := cmd.Start(); err != nil {

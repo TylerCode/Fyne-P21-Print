@@ -39,6 +39,8 @@ type savedSettings struct {
 	TextInvert    bool    `json:"textInvert"`
 	WordBreakOnly bool    `json:"wordBreakOnly"`
 	TextAlign     string  `json:"textAlign,omitempty"`
+	// Cable is the Cable tab, remembered like the Text tab.
+	Cable *library.CableLabel `json:"cable,omitempty"`
 }
 
 // settingsSaver debounces saving; ready stays false while buildUI runs,
@@ -88,6 +90,7 @@ func (a *App) loadSettings() {
 		if s.TextAlign == label.AlignLeft || s.TextAlign == label.AlignRight {
 			a.textAlign = s.TextAlign
 		}
+		a.savedCable = s.Cable
 	}
 	if data := prefs.String(prefDesign); data != "" {
 		if doc, err := label.UnmarshalDocument([]byte(data)); err == nil {
@@ -135,6 +138,10 @@ func (a *App) saveSettings() {
 	}
 	if a.textEntry != nil {
 		s.Text = a.textEntry.Text
+	}
+	if a.cable.entry != nil {
+		c := a.cable.label()
+		s.Cable = &c
 	}
 	prefs := a.fyneApp.Preferences()
 	if b, err := json.Marshal(s); err == nil {
