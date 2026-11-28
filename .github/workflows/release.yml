@@ -32,7 +32,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.22'
+          go-version-file: go.mod
 
       - name: Install system dependencies
         run: sudo apt-get update && sudo apt-get install -y libgl1-mesa-dev xorg-dev
@@ -65,7 +65,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.22'
+          go-version-file: go.mod
 
       - name: Install system dependencies
         run: sudo apt-get update && sudo apt-get install -y libgl1-mesa-dev xorg-dev mingw-w64
@@ -101,7 +101,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.22'
+          go-version-file: go.mod
   
       - name: Build
         run: make build-macos

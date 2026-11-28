@@ -107,7 +107,7 @@ The classic connection asks for your password via `pkexec`.
 
 ## Install on Windows
 
-Build with Go 1.22+ (`go build -o nelko-print.exe ./cmd/nelko-print`), or
+Build with Go 1.26+ (`go build -o nelko-print.exe ./cmd/nelko-print`), or
 cross-compile from Linux with `make build-windows`. Then either use the
 **Bluetooth LE Printer** row, or pair the printer in Windows Bluetooth settings
 and select its COM port.

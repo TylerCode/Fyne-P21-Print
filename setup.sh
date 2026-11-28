@@ -37,7 +37,7 @@ if command -v go &> /dev/null; then
     GO_VERSION=$(go version | awk '{print $3}' | sed 's/go//')
     echo "Go version: $GO_VERSION"
 else
-    echo "Error: Go is not installed. Please install Go 1.22 or later."
+    echo "Error: Go is not installed. Please install Go 1.26 or later."
     exit 1
 fi
 
