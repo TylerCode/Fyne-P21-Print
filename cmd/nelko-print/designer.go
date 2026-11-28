@@ -72,7 +72,9 @@ func (a *App) buildDesignerTab() fyne.CanvasObject {
 	reserve := canvas.NewRectangle(color.Transparent)
 	reserve.SetMinSize(fyne.NewSize(0, designPropsHeight()))
 	return container.NewBorder(
-		toolbar,
+		// Scrolls sideways when the window is too narrow for all buttons,
+		// instead of setting the window's minimum width.
+		container.NewHScroll(toolbar),
 		container.NewStack(reserve, a.designProps),
 		nil, nil,
 		a.designCanvas, // scales itself to the available space, no scrolling

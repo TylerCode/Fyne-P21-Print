@@ -132,3 +132,10 @@ func TestImageItemKeepsOrientation(t *testing.T) {
 		}
 	}
 }
+
+func TestCableFontSizeReachesRenderer(t *testing.T) {
+	c := CableLabel{Text: "x", DiameterMM: 4, FontSize: 7.5}
+	if got := c.Options(tspl.Label14x40).FontSize; got != 7.5 {
+		t.Errorf("FontSize = %v, want 7.5", got)
+	}
+}

@@ -85,7 +85,7 @@ func (a *App) loadSettings() {
 				a.textFont = f
 			}
 		}
-		if s.FontSize >= 4 && s.FontSize <= 72 {
+		if s.FontSize >= 3 && s.FontSize <= 72 {
 			a.fontSize = s.FontSize
 		}
 		a.fitText = s.FitText

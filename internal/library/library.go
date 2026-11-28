@@ -52,6 +52,8 @@ type CableLabel struct {
 	// Orientation is "Horizontal" (along the label), "Vertical" (across
 	// the tape) or AutoRotate; "" (labels saved before) also auto-rotates.
 	Orientation string `json:"orientation,omitempty"`
+	// FontSize in points; 0 (and labels saved before) fits the text.
+	FontSize float64 `json:"fontSize,omitempty"`
 }
 
 // TextLabel is a Text tab label and its settings.
@@ -292,7 +294,7 @@ func (c CableLabel) Options(size tspl.LabelSize) imaging.CableLabel {
 		dir = imaging.CableTextAcross
 	}
 	return imaging.CableLabel{Text: c.Text, Mode: mode, DiameterMM: c.DiameterMM, LabelLenMM: size.Height,
-		Invert: c.Invert, TextDir: dir}
+		Invert: c.Invert, TextDir: dir, FontSize: c.FontSize}
 }
 
 // NewImageLabel stores img for an image item of size. With autoRotate the

@@ -112,6 +112,7 @@ type App struct {
 
 	// Print history (history.go), set up with the Text tab widgets.
 	currentTextEntry   func() textHistoryEntry
+	showTextFontSize   func(float64) // shows a size on the Text tab's font slider
 	applyTextEntry     func(textHistoryEntry)
 	applyImageSettings func(threshold uint8, invert, autoRotate bool)
 	textInvert         bool
@@ -261,7 +262,7 @@ func (a *App) buildUI() fyne.CanvasObject {
 
 	// Classic (paired) Bluetooth row; the placeholder names the connection.
 	a.btDeviceSelect = widget.NewSelect([]string{}, func(s string) {})
-	a.btDeviceSelect.PlaceHolder = "Printers paired over classic Bluetooth"
+	a.btDeviceSelect.PlaceHolder = "Classic Bluetooth (paired)"
 	a.refreshBTBtn = widget.NewButtonWithIcon("", theme.ViewRefreshIcon(), func() {
 		go a.refreshBluetoothDevices()
 	})
@@ -328,8 +329,10 @@ func (a *App) buildUI() fyne.CanvasObject {
 	)
 
 	// Advanced section (manual port)
+	manualNote := widget.NewLabel("For a port connected outside the app, e.g. /dev/rfcomm0:")
+	manualNote.Wrapping = fyne.TextWrapWord // doesn't set the panel's width
 	advancedContent := container.NewVBox(
-		widget.NewLabel("For a port connected outside the app, e.g. /dev/rfcomm0:"),
+		manualNote,
 		manualRow,
 	)
 
@@ -504,14 +507,17 @@ func (a *App) buildUI() fyne.CanvasObject {
 	wordBreakCheck.SetChecked(a.wordBreakOnly)
 
 	// The font size slider is off while "fit" picks the largest size that
-	// fits the label.
-	fontSizeSlider := widget.NewSlider(4, 72)
+	// fits the label; it then shows the size the text got.
+	fontSizeSlider := widget.NewSlider(3, 72)
+	fontSizeSlider.Step = 0.1
 	fontSizeSlider.Value = a.fontSize
 	fontSizeSlider.OnChanged = func(f float64) {
 		a.fontSize = f
 		a.settingsChanged()
 		a.updateTextPreview()
 	}
+	fontSizeRow, showFontSize := valueSliderShow(fontSizeSlider, "%.1f pt")
+	a.showTextFontSize = showFontSize
 	fitTextCheck := widget.NewCheck("Fit text size to label", func(b bool) {
 		a.fitText = b
 		// Shrinking instead of splitting only applies while fitting.
@@ -521,6 +527,7 @@ func (a *App) buildUI() fyne.CanvasObject {
 		} else {
 			fontSizeSlider.Enable()
 			wordBreakCheck.Disable()
+			showFontSize(a.fontSize) // back to the chosen size
 		}
 		a.settingsChanged()
 		a.updateTextPreview()
@@ -560,7 +567,7 @@ func (a *App) buildUI() fyne.CanvasObject {
 	textSettings := widget.NewForm(
 		widget.NewFormItem("Orientation", orientationSelect),
 		widget.NewFormItem("Font", fontSelect),
-		widget.NewFormItem("Font size", valueSlider(fontSizeSlider, "%.0f pt")),
+		widget.NewFormItem("Font size", fontSizeRow),
 		widget.NewFormItem("", fitTextCheck),
 		widget.NewFormItem("", wordBreakCheck),
 		widget.NewFormItem("Align", alignSelect),
@@ -673,7 +680,10 @@ func (a *App) buildUI() fyne.CanvasObject {
 
 	// One theme padding around the window and one inside each panel, so the
 	// window edges and the gap at the divider are the same everywhere.
-	content := container.NewHSplit(container.NewPadded(leftPanel), container.NewPadded(rightPanel))
+	// Both sides may shrink, so the window can be made narrow and the
+	// divider dragged: the left panel down to leftPanelMinWidth (long
+	// printer names are cut off with "…").
+	content := container.NewHSplit(container.NewPadded(narrowable(leftPanel, leftPanelMinWidth)), container.NewPadded(rightPanel))
 	content.SetOffset(0.38)
 
 	return container.NewPadded(container.NewBorder(
@@ -683,6 +693,9 @@ func (a *App) buildUI() fyne.CanvasObject {
 		content,
 	))
 }
+
+// leftPanelMinWidth is how narrow the settings panel can be dragged.
+const leftPanelMinWidth = 280
 
 // refreshBluetoothDevices lists paired devices into the classic Bluetooth
 // row. Listing can be slow, so call it from a goroutine; the UI is updated
@@ -1128,6 +1141,9 @@ func (a *App) updateTextPreview() {
 	img, err := imaging.RenderTextWithOptions(text, a.labelSize.PixelW, a.labelSize.PixelH, t.Options())
 	if err != nil {
 		return
+	}
+	if a.fitText && a.showTextFontSize != nil { // the size fitting picked
+		a.showTextFontSize(imaging.FittedFontSize(text, a.labelSize.PixelW, a.labelSize.PixelH, t.Options()))
 	}
 
 	a.sourceImg = img

@@ -4,6 +4,7 @@ import (
 	"image"
 	"image/color"
 	"image/draw"
+	"math"
 	"strings"
 
 	"golang.org/x/image/font"
@@ -65,7 +66,7 @@ const (
 	textDPI     = 203 // printer resolution
 	textMarginX = 5   // px kept clear at each end of a line
 	textMarginY = 4   // px kept clear above and below the text block
-	minFontSize = 4.0
+	minFontSize = 3.0
 )
 
 // RenderTextWithOptions creates an image from text with full options. The
@@ -158,6 +159,19 @@ func AutoOrientation(text string, width, height int, opts TextOptions) Orientati
 	return Vertical
 }
 
+// FittedFontSize is the font size RenderTextWithOptions uses for text in a
+// width x height buffer: opts.FontSize if set, else the fitted size.
+func FittedFontSize(text string, width, height int, opts TextOptions) float64 {
+	if opts.FontSize > 0 {
+		return opts.FontSize
+	}
+	if opts.AutoRotate {
+		opts.Orientation = AutoOrientation(text, width, height, opts)
+	}
+	_, size := textFit(text, width, height, opts)
+	return size
+}
+
 // textFit reports whether text keeps whole words (no word split between
 // letters) in a width x height label buffer with opts, and the font size it
 // gets (fitted, or opts.FontSize if set).
@@ -241,7 +255,7 @@ func (b textBlock) fits(text string, renderW, renderH int, wordOnly bool) bool {
 	return true
 }
 
-// FitFontSize returns the largest font size (points, 0.25 pt steps) at which
+// FitFontSize returns the largest font size (points, 0.1 pt steps) at which
 // text fits the renderW x renderH area, or minFontSize if nothing fits.
 func FitFontSize(fontName, text string, renderW, renderH int, wordOnly bool) float64 {
 	fitsAt := func(size float64) bool {
@@ -249,20 +263,22 @@ func FitFontSize(fontName, text string, renderW, renderH int, wordOnly bool) flo
 		defer b.face.Close()
 		return b.fits(text, renderW, renderH, wordOnly)
 	}
-	// Ink of a single line is at most ~1.2 em tall, so this bounds the search.
-	lo, hi := minFontSize, float64(renderH)*72/textDPI*1.25
-	if !fitsAt(lo) {
-		return lo
+	// Search whole tenths of a point, so the size shown is the size used.
+	// Ink of a single line is at most ~1.2 em tall, so this bounds it.
+	lo := int(math.Round(minFontSize * 10))
+	hi := int(math.Ceil(float64(renderH)*72/textDPI*1.25*10)) + 1
+	if !fitsAt(float64(lo) / 10) {
+		return float64(lo) / 10
 	}
-	for hi-lo > 0.25 {
+	for hi-lo > 1 { // fits at lo, not at hi
 		mid := (lo + hi) / 2
-		if fitsAt(mid) {
+		if fitsAt(float64(mid) / 10) {
 			lo = mid
 		} else {
 			hi = mid
 		}
 	}
-	return lo
+	return float64(lo) / 10
 }
 
 // Lines break at natural points: between words, and after "-" or "/"

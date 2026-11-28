@@ -37,11 +37,22 @@ type cableTab struct {
 	// orientation is "Horizontal", "Vertical" or library.AutoRotate, as in
 	// library.CableLabel.
 	orientation string
+	fitText     bool    // fit the text to the space; else fontSize
+	fontSize    float64 // points
+	// showFontSize shows a size on the font slider (the fitted one while
+	// fitting) without changing fontSize.
+	showFontSize func(float64)
 }
+
+// defaultCableFontPt is the Cable tab's font size before the user picks
+// one. The tape is only 12 mm wide, so useful sizes are small: about
+// 4-9 pt for two lines, hence steps of 0.1 pt from 3 to 16 pt.
+const defaultCableFontPt = 6
 
 func (a *App) buildCableTab() fyne.CanvasObject {
 	c := &a.cable
 	c.diameterMM = cablePresets[0].mm
+	c.fitText, c.fontSize = true, defaultCableFontPt
 
 	c.entry = widget.NewMultiLineEntry()
 	c.entry.SetPlaceHolder("Cable label text…")
@@ -49,9 +60,12 @@ func (a *App) buildCableTab() fyne.CanvasObject {
 	c.entry.OnChanged = func(string) { a.updateCablePreview() }
 
 	diameter := widget.NewEntry()
-	diameter.SetPlaceHolder("diameter in mm")
+	diameter.SetPlaceHolder("diameter")
 	diameter.SetText(strconv.FormatFloat(c.diameterMM, 'g', -1, 64))
-	diameter.Hide()
+	// The unit stays visible next to the number (the placeholder goes once
+	// there is text).
+	diameterRow := container.NewBorder(nil, nil, nil, widget.NewLabel("mm"), diameter)
+	diameterRow.Hide()
 	diameter.OnChanged = func(s string) {
 		d, err := strconv.ParseFloat(strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(s), "mm")), 64)
 		if err != nil || d <= 0 {
@@ -67,11 +81,11 @@ func (a *App) buildCableTab() fyne.CanvasObject {
 	}
 	cableType := widget.NewSelect(append(names, customCable), func(s string) {
 		if s == customCable {
-			diameter.Show()
+			diameterRow.Show()
 			diameter.OnChanged(diameter.Text)
 			return
 		}
-		diameter.Hide()
+		diameterRow.Hide()
 		for _, p := range cablePresets {
 			if p.name == s {
 				c.diameterMM = p.mm
@@ -102,6 +116,29 @@ func (a *App) buildCableTab() fyne.CanvasObject {
 	})
 	orientation.SetSelected(library.AutoRotate)
 
+	// Font size, as on the Text tab: the slider is off while the text is
+	// fitted. A wrap label's repeats get longer for larger text.
+	fontSize := widget.NewSlider(3, 16)
+	fontSize.Step = 0.1
+	fontSize.Value = c.fontSize
+	fontSize.OnChanged = func(f float64) {
+		c.fontSize = f
+		a.updateCablePreview()
+	}
+	fontSizeRow, showFontSize := valueSliderShow(fontSize, "%.1f pt")
+	c.showFontSize = showFontSize
+	fitText := widget.NewCheck("Fit text size to label", func(b bool) {
+		c.fitText = b
+		if b {
+			fontSize.Disable() // updateCablePreview shows the fitted size
+		} else {
+			fontSize.Enable()
+			showFontSize(c.fontSize) // back to the chosen size
+		}
+		a.updateCablePreview()
+	})
+	fitText.SetChecked(true)
+
 	invert := widget.NewCheck("Invert", func(b bool) {
 		c.invert = b
 		a.updateCablePreview()
@@ -130,6 +167,10 @@ func (a *App) buildCableTab() fyne.CanvasObject {
 		} else {
 			orientation.SetSelected(library.AutoRotate) // also "" from older labels
 		}
+		if l.FontSize > 0 {
+			fontSize.SetValue(l.FontSize)
+		}
+		fitText.SetChecked(l.FontSize <= 0) // older labels: fitted
 		invert.SetChecked(l.Invert)
 		c.entry.SetText(l.Text)
 	}
@@ -142,9 +183,11 @@ func (a *App) buildCableTab() fyne.CanvasObject {
 	}
 
 	form := widget.NewForm(
-		widget.NewFormItem("Cable", container.NewVBox(cableType, diameter)),
+		widget.NewFormItem("Cable", container.NewVBox(cableType, diameterRow)),
 		widget.NewFormItem("Style", container.NewVBox(mode, c.info)),
 		widget.NewFormItem("Orientation", orientation),
+		widget.NewFormItem("Font size", fontSizeRow),
+		widget.NewFormItem("", fitText),
 		widget.NewFormItem("", invert),
 	)
 	// Same layout as the Text tab: the text with its emoji picker, then the
@@ -166,14 +209,19 @@ func (a *App) updateCablePreview() {
 		c.setInfo("Wrap: text repeats around the cable. Flag: the ends stick together as a tab.", false)
 		return
 	}
-	img, info, err := imaging.RenderCableLabel(c.label().Options(a.labelSize), a.labelSize.PixelW, a.labelSize.PixelH)
+	img, layout, err := imaging.RenderCableLayout(c.label().Options(a.labelSize), a.labelSize.PixelW, a.labelSize.PixelH)
 	if err != nil {
 		a.sourceImg = nil
 		a.clearPreview()
 		c.setInfo(err.Error(), true)
 		return
 	}
-	c.setInfo(info, false)
+	if c.fitText && c.showFontSize != nil {
+		c.showFontSize(layout.FontPt)
+	}
+	// A warning shows in the error colour under the layout; the label
+	// still prints.
+	c.info.SetParts(layout.Info, layout.Warning)
 	a.sourceImg = img
 	a.updatePreview()
 	a.updatePrintButton()
@@ -183,8 +231,16 @@ func (a *App) updateCablePreview() {
 func (c *cableTab) label() library.CableLabel {
 	return library.CableLabel{
 		Text: c.entry.Text, Flag: c.mode == imaging.CableFlag, DiameterMM: c.diameterMM,
-		Invert: c.invert, Orientation: c.orientation,
+		Invert: c.invert, Orientation: c.orientation, FontSize: c.labelFontSize(),
 	}
+}
+
+// labelFontSize is the font size to store and render: 0 while fitting.
+func (c *cableTab) labelFontSize() float64 {
+	if c.fitText {
+		return 0
+	}
+	return c.fontSize
 }
 
 // setInfo shows text under the Style setting: as a hint, or in the error
