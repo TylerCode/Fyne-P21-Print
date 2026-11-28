@@ -106,3 +106,35 @@ func TestWordOnlyBreaksLongFirstWord(t *testing.T) {
 		}
 	}
 }
+
+// Side padding keeps ink away from both ends of the reading direction.
+func TestRenderTextPaddingX(t *testing.T) {
+	const w, h, pad = 284, 96, 24 // landscape label, 3 mm padding
+	img, err := RenderTextWithOptions("WIDE TEXT LABEL", w, h, TextOptions{PaddingX: pad})
+	if err != nil {
+		t.Fatal(err)
+	}
+	minX, maxX := w, -1
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			if r, _, _, _ := img.At(x, y).RGBA(); r < 0x8000 {
+				if x < minX {
+					minX = x
+				}
+				if x > maxX {
+					maxX = x
+				}
+			}
+		}
+	}
+	if maxX < 0 {
+		t.Fatal("no ink rendered")
+	}
+	if minX < pad || maxX >= w-pad {
+		t.Errorf("ink spans x=%d..%d, want within %d..%d", minX, maxX, pad, w-pad-1)
+	}
+	// Auto-fit should still use most of the padded width.
+	if maxX-minX < (w-2*pad)*3/4 {
+		t.Errorf("ink width %d too small for padded width %d", maxX-minX, w-2*pad)
+	}
+}

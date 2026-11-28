@@ -27,7 +27,14 @@ type TextOptions struct {
 	Orientation   Orientation
 	Invert        bool // White text on black background
 	WordBreakOnly bool // Only break lines on spaces, not mid-word
+	// PaddingX is extra space in pixels kept clear at both ends of each
+	// line, i.e. at the label's sides in reading direction. Text is fitted
+	// and centered in the remaining width.
+	PaddingX int
 }
+
+// DotsPerMM converts millimetres to printer dots (203 dpi).
+const DotsPerMM = textDPI / 25.4
 
 const (
 	textDPI     = 203 // printer resolution
@@ -59,11 +66,21 @@ func RenderTextWithOptions(text string, width, height int, opts TextOptions) (im
 		renderW, renderH = height, width
 	}
 
+	// Lay the text out in the width left after side padding.
+	pad := opts.PaddingX
+	if maxPad := (renderW - 1) / 2; pad > maxPad {
+		pad = maxPad
+	}
+	if pad < 0 {
+		pad = 0
+	}
+	textW := renderW - 2*pad
+
 	size := opts.FontSize
 	if size <= 0 {
-		size = FitFontSize(f, text, renderW, renderH, opts.WordBreakOnly)
+		size = FitFontSize(f, text, textW, renderH, opts.WordBreakOnly)
 	}
-	block := layoutText(f, text, renderW, size, opts.WordBreakOnly)
+	block := layoutText(f, text, textW, size, opts.WordBreakOnly)
 
 	// Set colors based on invert option
 	bgColor := color.White
@@ -90,7 +107,7 @@ func RenderTextWithOptions(text string, width, height int, opts TextOptions) (im
 	y := (renderH-block.inkH)/2 - block.inkTop
 	for _, line := range block.lines {
 		// Center each line horizontally
-		x := (renderW - measureString(block.face, line)) / 2
+		x := pad + (textW-measureString(block.face, line))/2
 		c.DrawString(line, freetype.Pt(x, y))
 		y += block.lineH
 	}

@@ -87,6 +87,7 @@ type App struct {
 	orientation   imaging.Orientation
 	fontSize      float64 // points, used when fitText is off
 	fitText       bool    // pick the largest size that fits the label
+	textPaddingMM float64 // clear space at the label's sides, in mm
 	textInvert    bool
 	wordBreakOnly bool
 
@@ -162,6 +163,12 @@ func (a *App) showAboutDialog() {
 
 	dialog.ShowCustom("About", "Close", content, a.window)
 }
+
+// Text tab side padding, remembered between launches.
+const (
+	prefTextPadding      = "textPaddingMM"
+	defaultTextPaddingMM = 1.0
+)
 
 // setupHowToURL is the pairing/connection how-to in the original project.
 const setupHowToURL = "https://github.com/TylerCode/Fyne-P21-Print#usage"
@@ -374,6 +381,24 @@ func (a *App) buildUI() fyne.CanvasObject {
 	})
 	fitTextCheck.SetChecked(a.fitText)
 
+	// Side padding keeps the text clear of the label's ends (in reading
+	// direction). Remembered between launches.
+	a.textPaddingMM = a.fyneApp.Preferences().FloatWithFallback(prefTextPadding, defaultTextPaddingMM)
+	paddingLabel := widget.NewLabel("")
+	setPaddingLabel := func() {
+		paddingLabel.SetText(fmt.Sprintf("%.1f mm", a.textPaddingMM))
+	}
+	setPaddingLabel()
+	paddingSlider := widget.NewSlider(0, 5)
+	paddingSlider.Step = 0.5
+	paddingSlider.Value = a.textPaddingMM
+	paddingSlider.OnChanged = func(v float64) {
+		a.textPaddingMM = v
+		a.fyneApp.Preferences().SetFloat(prefTextPadding, v)
+		setPaddingLabel()
+		a.updateTextPreview()
+	}
+
 	// Fyne 2.4 sliders cannot be disabled, so moving the slider is taken as
 	// choosing a manual size and unticks "fit".
 	fontSizeSlider := widget.NewSlider(4, 72)
@@ -391,6 +416,7 @@ func (a *App) buildUI() fyne.CanvasObject {
 		widget.NewFormItem("Orientation", orientationSelect),
 		widget.NewFormItem("Font Size", fontSizeSlider),
 		widget.NewFormItem("", fitTextCheck),
+		widget.NewFormItem("Side padding", container.NewBorder(nil, nil, nil, paddingLabel, paddingSlider)),
 		widget.NewFormItem("", textInvertCheck),
 		widget.NewFormItem("", wordBreakCheck),
 	)
@@ -1014,6 +1040,7 @@ func (a *App) updateTextPreview() {
 		Orientation:   a.orientation,
 		Invert:        a.textInvert,
 		WordBreakOnly: a.wordBreakOnly,
+		PaddingX:      int(a.textPaddingMM*imaging.DotsPerMM + 0.5),
 	}
 
 	img, err := imaging.RenderTextWithOptions(text, a.labelSize.PixelW, a.labelSize.PixelH, opts)
