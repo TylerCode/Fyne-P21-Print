@@ -2,6 +2,7 @@ package imaging
 
 import (
 	"image"
+	"slices"
 	"strings"
 	"testing"
 
@@ -70,27 +71,22 @@ func TestAutoFitFillsTheLabel(t *testing.T) {
 	}
 }
 
+// Word-only fitting may break after a hyphen ("self-|tapping") but never
+// splits a word between letters.
 func TestAutoFitDoesNotSplitWordsInWordOnlyMode(t *testing.T) {
 	f := testFont(t)
 	text := "Random self-tapping screws"
 	size := FitFontSize(f, text, labelW, labelH, true)
 	b := layoutText(f, text, labelW, size, true)
+	whole, _ := breakPieces(text)
 	for _, line := range b.lines {
-		for _, w := range strings.Fields(line) {
-			if !strings.Contains(text, w) || !containsWord(text, w) {
-				t.Errorf("word split: line %q", line)
+		pieces, _ := breakPieces(line)
+		for _, p := range pieces {
+			if !slices.Contains(whole, p) {
+				t.Errorf("word split between letters: line %q", line)
 			}
 		}
 	}
-}
-
-func containsWord(text, w string) bool {
-	for _, f := range strings.Fields(text) {
-		if f == w {
-			return true
-		}
-	}
-	return false
 }
 
 func TestWordOnlyBreaksLongFirstWord(t *testing.T) {
@@ -222,5 +218,45 @@ func TestTextAlignNamed(t *testing.T) {
 		if got := TextAlignNamed(name); got != want {
 			t.Errorf("TextAlignNamed(%q) = %v, want %v", name, got, want)
 		}
+	}
+}
+
+func TestBreakPieces(t *testing.T) {
+	for in, want := range map[string]string{
+		"Wohn-zimmer rechts (2)": "Wohn-|zimmer|rechts|(2)",
+		"Ein/Aus":                "Ein/|Aus",
+		"a--b  -x y-":            "a-|-b|-x|y-",
+		"/usr/bin":               "/usr/|bin",
+		"":                       "",
+	} {
+		pieces, _ := breakPieces(in)
+		if got := strings.Join(pieces, "|"); got != want {
+			t.Errorf("breakPieces(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// Text breaks after "-" and "/" before it is split between letters, and
+// word-only fitting treats the parts as words.
+func TestWrapAtDividers(t *testing.T) {
+	face, err := fonts.Face(fonts.Regular, 6, textDPI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer face.Close()
+	w := measureString(face, "Wohn-") + 2
+	if got := strings.Join(wrapNatural("Wohn-zimmer", face, max(w, measureString(face, "zimmer")+2)), "|"); got != "Wohn-|zimmer" {
+		t.Errorf("wrapped to %q, want Wohn-|zimmer", got)
+	}
+	if got := strings.Join(wrapNatural("Licht Ein/Aus", face, measureString(face, "Licht Ein/")+1), "|"); got != "Licht Ein/|Aus" {
+		t.Errorf("wrapped to %q, want Licht Ein/|Aus", got)
+	}
+	// Fitted in word-only mode, a hyphenated word may break at its hyphen
+	// instead of forcing a smaller size than the unhyphenated word needs.
+	const cw, ch = 70, 96
+	plain := FitFontSize("", "Wohnzimmer", cw, ch, true)
+	hyph := FitFontSize("", "Wohn-zimmer", cw, ch, true)
+	if hyph <= plain {
+		t.Errorf("hyphenated fits at %.2f pt, plain at %.2f pt; hyphen should allow larger", hyph, plain)
 	}
 }

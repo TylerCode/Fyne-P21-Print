@@ -26,7 +26,7 @@ type TextOptions struct {
 	FontSize      float64 // points; <= 0 picks the largest size that fits
 	Orientation   Orientation
 	Invert        bool // White text on black background
-	WordBreakOnly bool // Only break lines on spaces, not mid-word
+	WordBreakOnly bool // Shrink rather than split a word between letters
 	// PaddingX is extra space in pixels kept clear at both ends of each
 	// line, i.e. at the label's sides in reading direction. Text is fitted
 	// and aligned in the remaining width.
@@ -182,17 +182,21 @@ func layoutText(fontName, text string, renderW int, size float64, wordOnly bool)
 }
 
 // fits reports whether the block fits inside renderW x renderH with margins.
-// In word-only mode a word that had to be split does not count as fitting,
-// so auto-sizing shrinks the text instead of breaking words.
+// In word-only mode a piece (word, or part of a word after "-" or "/") that
+// had to be split between letters does not count as fitting, so auto-sizing
+// shrinks the text instead.
 func (b textBlock) fits(text string, renderW, renderH int, wordOnly bool) bool {
 	maxW := renderW - 2*textMarginX
 	if b.maxW > maxW || b.inkH > renderH-2*textMarginY {
 		return false
 	}
 	if wordOnly {
-		for _, word := range strings.Fields(text) {
-			if measureString(b.face, word) > maxW {
-				return false
+		for _, para := range strings.Split(text, "\n") {
+			pieces, _ := breakPieces(para)
+			for _, piece := range pieces {
+				if measureString(b.face, piece) > maxW {
+					return false
+				}
 			}
 		}
 	}
@@ -223,77 +227,76 @@ func FitFontSize(fontName, text string, renderW, renderH int, wordOnly bool) flo
 	return lo
 }
 
-// wrapText splits text into lines that fit within maxWidth (breaks anywhere)
-func wrapText(text string, face font.Face, maxWidth int) []string {
-	var lines []string
-	var currentLine string
+// Lines break at natural points: between words, and after "-" or "/"
+// inside a word ("Wohn-|zimmer", "Ein|/Aus"). Only a piece that is wider
+// than a whole line is split between letters. In word-only mode the text
+// is shrunk instead, so that this last resort is avoided (see fits).
 
-	for _, char := range text {
-		if char == '\n' {
-			lines = append(lines, currentLine)
-			currentLine = ""
-			continue
+// breakPieces splits a paragraph into the pieces a line may break between.
+// glue[i] joins piece i to the one before it on the same line: a space
+// between words, nothing after "-" or "/".
+func breakPieces(para string) (pieces, glue []string) {
+	for _, word := range strings.Fields(para) {
+		sep := " "
+		if len(pieces) == 0 {
+			sep = ""
 		}
-		testLine := currentLine + string(char)
-		if measureString(face, testLine) > maxWidth && currentLine != "" {
-			lines = append(lines, currentLine)
-			currentLine = string(char)
-		} else {
-			currentLine = testLine
+		start := 0
+		for i, r := range word {
+			if (r != '-' && r != '/') || i+1 == len(word) {
+				continue
+			}
+			// Break after the divider, unless the piece would be dividers only
+			// ("--", a leading "/"): those stay with what follows.
+			if piece := word[start : i+1]; strings.Trim(piece, "-/") != "" {
+				pieces, glue = append(pieces, piece), append(glue, sep)
+				sep, start = "", i+1
+			}
 		}
+		pieces, glue = append(pieces, word[start:]), append(glue, sep)
 	}
-
-	if currentLine != "" {
-		lines = append(lines, currentLine)
-	}
-
-	return lines
+	return pieces, glue
 }
 
-// wrapTextWordOnly splits text into lines, only breaking at word boundaries
-func wrapTextWordOnly(text string, face font.Face, maxWidth int) []string {
+// wrapNatural wraps text to maxWidth at natural break points, splitting a
+// piece between letters only if it is wider than a line on its own.
+func wrapNatural(text string, face font.Face, maxWidth int) []string {
 	var lines []string
-
-	// First split by explicit newlines
-	paragraphs := strings.Split(text, "\n")
-
-	for _, para := range paragraphs {
-		words := strings.Fields(para)
-		if len(words) == 0 {
+	for _, para := range strings.Split(text, "\n") {
+		pieces, glue := breakPieces(para)
+		if len(pieces) == 0 {
 			lines = append(lines, "")
 			continue
 		}
-
-		currentLine := words[0]
-		if measureString(face, currentLine) > maxWidth {
-			currentLine = breakLongWord(currentLine, face, maxWidth, &lines)
-		}
-		for i := 1; i < len(words); i++ {
-			word := words[i]
-			testLine := currentLine + " " + word
-
-			if measureString(face, testLine) > maxWidth {
-				// Current line is full, start new line
-				lines = append(lines, currentLine)
-
-				// Check if single word is too long
-				if measureString(face, word) > maxWidth {
-					// Word itself is too long, we need to break it
-					currentLine = breakLongWord(word, face, maxWidth, &lines)
-				} else {
-					currentLine = word
-				}
-			} else {
-				currentLine = testLine
+		line := ""
+		for i, piece := range pieces {
+			if line != "" && measureString(face, line+glue[i]+piece) <= maxWidth {
+				line += glue[i] + piece
+				continue
+			}
+			if line != "" {
+				lines = append(lines, line)
+			}
+			line = piece
+			if measureString(face, piece) > maxWidth {
+				line = breakLongWord(piece, face, maxWidth, &lines)
 			}
 		}
-
-		if currentLine != "" {
-			lines = append(lines, currentLine)
+		if line != "" {
+			lines = append(lines, line)
 		}
 	}
-
 	return lines
+}
+
+// wrapText and wrapTextWordOnly wrap the same way; the modes differ only in
+// how the font size is fitted (see fits).
+func wrapText(text string, face font.Face, maxWidth int) []string {
+	return wrapNatural(text, face, maxWidth)
+}
+
+func wrapTextWordOnly(text string, face font.Face, maxWidth int) []string {
+	return wrapNatural(text, face, maxWidth)
 }
 
 // breakLongWord breaks a single word that's too long to fit
@@ -364,7 +367,8 @@ func RotatePreviewForDisplay(img image.Image) image.Image {
 // MeasureString returns the pixel width of s rendered with face.
 func MeasureString(face font.Face, s string) int { return measureString(face, s) }
 
-// WrapWordOnly wraps text to maxWidth, breaking only at spaces.
+// WrapWordOnly wraps text to maxWidth at spaces, "-" and "/"; only a piece
+// wider than a line is split between letters.
 func WrapWordOnly(text string, face font.Face, maxWidth int) []string {
 	return wrapTextWordOnly(text, face, maxWidth)
 }

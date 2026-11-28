@@ -465,7 +465,7 @@ func (a *App) buildUI() fyne.CanvasObject {
 	})
 	textInvertCheck.SetChecked(a.textInvert)
 
-	wordBreakCheck := widget.NewCheck("Break on space only", func(b bool) {
+	wordBreakCheck := widget.NewCheck("Shrink instead of splitting words", func(b bool) {
 		a.wordBreakOnly = b
 		a.settingsChanged()
 		a.updateTextPreview()
