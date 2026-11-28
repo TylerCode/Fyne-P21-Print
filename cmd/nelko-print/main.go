@@ -204,6 +204,11 @@ const (
 	copiesWarnAbove = 5
 )
 
+// copiesWarning asks the user to make sure before printing n copies.
+func copiesWarning(n int) string {
+	return fmt.Sprintf("⚠ This will print this label %d times the same. Are you sure?", n)
+}
+
 // parseCopies reads the Copies field: a whole number from 1 to maxCopies.
 func parseCopies(s string) (int, error) {
 	n, err := strconv.Atoi(strings.TrimSpace(s))
@@ -354,13 +359,17 @@ func (a *App) buildUI() fyne.CanvasObject {
 		caption("Lighter", fyne.TextAlignLeading),
 		caption("Darker", fyne.TextAlignTrailing))
 
-	// Copies: 1..maxCopies. Anything else marks the field invalid and blocks
-	// printing (it used to keep the previous number silently); more than
-	// copiesWarnAbove shows how many labels will come out.
-	copiesWarning := widget.NewLabel("")
-	copiesWarning.Importance = widget.WarningImportance
-	copiesWarning.Wrapping = fyne.TextWrapWord
-	copiesWarning.Hide()
+	// Copies: 1..maxCopies. Anything else marks the field invalid, says why
+	// under it and blocks printing; more than copiesWarnAbove asks the user
+	// to make sure.
+	copiesNote := widget.NewLabel("")
+	copiesNote.Wrapping = fyne.TextWrapWord
+	copiesNote.Hide()
+	showCopiesNote := func(text string, importance widget.Importance) {
+		copiesNote.Importance = importance
+		copiesNote.SetText(text)
+		copiesNote.Show()
+	}
 	copiesEntry := widget.NewEntry()
 	copiesEntry.Validator = func(s string) error {
 		_, err := parseCopies(s)
@@ -368,19 +377,18 @@ func (a *App) buildUI() fyne.CanvasObject {
 	}
 	copiesEntry.OnChanged = func(s string) {
 		n, err := parseCopies(s)
-		if err != nil {
+		switch {
+		case err != nil:
 			a.copies = 0 // print() refuses until fixed
-			copiesWarning.Hide()
+			showCopiesNote(fmt.Sprintf("⚠ Enter a number from 1 to %d.", maxCopies), widget.DangerImportance)
 			return
+		case n > copiesWarnAbove:
+			showCopiesNote(copiesWarning(n), widget.WarningImportance)
+		default:
+			copiesNote.Hide()
 		}
 		a.copies = n
 		a.settingsChanged()
-		if n > copiesWarnAbove {
-			copiesWarning.SetText(fmt.Sprintf("⚠ This prints %d labels.", n))
-			copiesWarning.Show()
-		} else {
-			copiesWarning.Hide()
-		}
 	}
 	copiesEntry.SetText(fmt.Sprint(a.copies))
 
@@ -628,7 +636,7 @@ func (a *App) buildUI() fyne.CanvasObject {
 		densityScale,
 		widget.NewLabel("Copies"),
 		copiesEntry,
-		copiesWarning,
+		copiesNote,
 		// Saved labels and printed labels, side by side.
 		container.NewGridWithColumns(2,
 			widget.NewButtonWithIcon("Label library…", theme.StorageIcon(), a.showLibrary),

@@ -144,3 +144,9 @@ func TestCLICopiesLimit(t *testing.T) {
 		t.Errorf("exit %d, %q", code, stderr)
 	}
 }
+
+func TestCopiesWarningText(t *testing.T) {
+	if got, want := copiesWarning(6), "⚠ This will print this label 6 times the same. Are you sure?"; got != want {
+		t.Errorf("copiesWarning(6) = %q, want %q", got, want)
+	}
+}
