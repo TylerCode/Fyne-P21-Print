@@ -92,6 +92,11 @@ type App struct {
 	textPaddingMM float64 // clear space at the label's sides, in mm
 	textFont      string  // fonts.Regular/Bold/Mono
 
+	// Remembered settings (settings.go).
+	saver               settingsSaver
+	savedText           string // Text tab text restored at start
+	textOrientationName string // Text tab orientation dropdown value
+
 	// Print history (history.go), set up with the Text tab widgets.
 	currentTextEntry func() textHistoryEntry
 	applyTextEntry   func(textHistoryEntry)
@@ -121,26 +126,31 @@ func main() {
 	w.Resize(fyne.NewSize(720, 660))
 
 	nelkoApp := &App{
-		fyneApp:       a,
-		window:        w,
-		labelSize:     tspl.Label14x40,
-		density:       defaultDensity,
-		threshold:     128,
-		copies:        1,
-		invert:        false,
-		orientation:   imaging.Vertical, // "Horizontal" in the UI, see textOrientation
-		fontSize:      24,
-		fitText:       true,
-		textInvert:    false,
-		wordBreakOnly: true,
-		designDoc:     &label.Document{},
-		activeTab:     "Designer", // default tab, as in the official app
-		autoRotate:    true,
+		fyneApp:             a,
+		window:              w,
+		labelSize:           tspl.Label14x40,
+		density:             defaultDensity,
+		threshold:           128,
+		copies:              1,
+		invert:              false,
+		orientation:         imaging.Vertical, // "Horizontal" in the UI, see textOrientation
+		fontSize:            24,
+		textFont:            fonts.Regular,
+		textOrientationName: "Horizontal",
+		fitText:             true,
+		textInvert:          false,
+		wordBreakOnly:       true,
+		designDoc:           &label.Document{},
+		activeTab:           "Designer", // default tab, as in the official app
+		autoRotate:          true,
 	}
 
 	// Set up menu
+	nelkoApp.loadSettings() // before buildUI, so widgets start with them
 	w.SetMainMenu(nelkoApp.buildMenu())
 	w.SetContent(nelkoApp.buildUI())
+	nelkoApp.saver.ready = true // widget setup is done; save changes from now on
+	a.Lifecycle().SetOnStopped(nelkoApp.saveSettings)
 	w.SetOnClosed(func() {
 		nelkoApp.cleanup()
 	})
@@ -297,6 +307,7 @@ func (a *App) buildUI() fyne.CanvasObject {
 		for _, size := range tspl.AllSizes {
 			if size.Name == s {
 				a.labelSize = size
+				a.settingsChanged()
 				if a.designCanvas != nil {
 					a.designCanvas.SetSize(size)
 				}
@@ -318,6 +329,7 @@ func (a *App) buildUI() fyne.CanvasObject {
 	densitySlider.Value = float64(a.density)
 	densitySlider.OnChanged = func(f float64) {
 		a.density = int(f)
+		a.settingsChanged()
 		densityValue.SetText(fmt.Sprint(a.density))
 	}
 	densityScale := container.NewGridWithColumns(2,
@@ -325,12 +337,13 @@ func (a *App) buildUI() fyne.CanvasObject {
 		caption("Darker", fyne.TextAlignTrailing))
 
 	copiesEntry := widget.NewEntry()
-	copiesEntry.SetText("1")
+	copiesEntry.SetText(fmt.Sprint(a.copies))
 	copiesEntry.OnChanged = func(s string) {
 		var n int
 		fmt.Sscanf(s, "%d", &n)
 		if n > 0 {
 			a.copies = n
+			a.settingsChanged()
 		}
 	}
 
@@ -346,19 +359,23 @@ func (a *App) buildUI() fyne.CanvasObject {
 	thresholdSlider.Value = float64(a.threshold)
 	thresholdSlider.OnChanged = func(f float64) {
 		a.threshold = uint8(f)
+		a.settingsChanged()
 		a.updatePreview()
 	}
 
 	autoRotateCheck := widget.NewCheck("Auto-rotate to fit label", func(b bool) {
 		a.autoRotate = b
+		a.settingsChanged()
 		a.refreshActivePreview()
 	})
 	autoRotateCheck.SetChecked(a.autoRotate)
 
 	invertCheck := widget.NewCheck("Invert", func(b bool) {
 		a.invert = b
+		a.settingsChanged()
 		a.updatePreview()
 	})
+	invertCheck.SetChecked(a.invert)
 
 	loadBtn := widget.NewButton("Load Image", func() {
 		a.loadImage()
@@ -381,28 +398,36 @@ func (a *App) buildUI() fyne.CanvasObject {
 	a.textEntry.SetMinRowsVisible(3)
 	a.textEntry.OnChanged = func(s string) {
 		a.updateTextPreview()
+		a.settingsChanged()
 	}
+	a.textEntry.SetText(a.savedText) // remembered from the last session
 
 	orientationSelect := widget.NewSelect([]string{"Horizontal", "Vertical"}, func(s string) {
 		a.orientation = textOrientation(s)
+		a.textOrientationName = s
+		a.settingsChanged()
 		a.updateTextPreview()
 	})
-	orientationSelect.SetSelected("Horizontal")
+	orientationSelect.SetSelected(a.textOrientationName)
 
 	// Font (from allan-stampe's fork). Bold reads best on thermal labels.
 	fontSelect := widget.NewSelect(fonts.Names, func(s string) {
 		a.textFont = s
+		a.settingsChanged()
 		a.updateTextPreview()
 	})
-	fontSelect.SetSelected(fonts.Regular)
+	fontSelect.SetSelected(a.textFont)
 
 	textInvertCheck := widget.NewCheck("Invert", func(b bool) {
 		a.textInvert = b
+		a.settingsChanged()
 		a.updateTextPreview()
 	})
+	textInvertCheck.SetChecked(a.textInvert)
 
 	wordBreakCheck := widget.NewCheck("Break on space only", func(b bool) {
 		a.wordBreakOnly = b
+		a.settingsChanged()
 		a.updateTextPreview()
 	})
 	wordBreakCheck.SetChecked(a.wordBreakOnly)
@@ -411,6 +436,7 @@ func (a *App) buildUI() fyne.CanvasObject {
 	// the label is used instead.
 	fitTextCheck := widget.NewCheck("Fit text size to label", func(b bool) {
 		a.fitText = b
+		a.settingsChanged()
 		a.updateTextPreview()
 	})
 	fitTextCheck.SetChecked(a.fitText)
@@ -439,6 +465,7 @@ func (a *App) buildUI() fyne.CanvasObject {
 	fontSizeSlider.Value = a.fontSize
 	fontSizeSlider.OnChanged = func(f float64) {
 		a.fontSize = f
+		a.settingsChanged()
 		if a.fitText {
 			fitTextCheck.SetChecked(false) // re-renders via its callback
 			return

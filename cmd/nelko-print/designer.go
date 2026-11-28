@@ -72,6 +72,7 @@ func (a *App) buildDesignerTab() fyne.CanvasObject {
 // in the same landscape orientation as the editor canvas so the two match;
 // a.sourceImg keeps the portrait (print-ready) image for the Print button.
 func (a *App) renderDesignPreview() {
+	a.settingsChanged() // the design changed; remember it
 	if a.designDoc == nil {
 		return
 	}
