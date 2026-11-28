@@ -32,8 +32,9 @@ The printer protocol comes from the reverse engineering work in
 
 ## Features
 
-- **Text labels** with automatic or manual font size, horizontal or vertical,
-  Regular/Bold/Mono fonts, side padding and a history of printed labels
+- **Text labels** with automatic or manual font size, horizontal, vertical or
+  auto-rotated, left/center/right alignment, Regular/Bold/Mono fonts, side
+  padding and a history of printed labels; lines break at spaces, "-" and "/"
 - **Emoji** in text (🏠 ⚡ 📦 …): type them or pick one from the label-icon button
 - **Image labels** from PNG, JPG, GIF, BMP or WebP, with threshold and invert
 - **Cable labels** that wrap around or flag off a cable

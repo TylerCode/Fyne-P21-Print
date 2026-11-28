@@ -50,7 +50,7 @@ type CableLabel struct {
 // TextLabel is a Text tab label and its settings.
 type TextLabel struct {
 	Text          string  `json:"text"`
-	Orientation   string  `json:"orientation"` // "Horizontal" (along the label) or "Vertical"
+	Orientation   string  `json:"orientation"` // "Horizontal" (along the label), "Vertical" or "Auto-rotate"
 	FontName      string  `json:"fontName,omitempty"`
 	FitText       bool    `json:"fitText"`
 	FontSize      float64 `json:"fontSize"` // points, used when FitText is false
@@ -205,8 +205,13 @@ func (t TextLabel) Options() imaging.TextOptions {
 		WordBreakOnly: t.WordBreakOnly,
 		PaddingX:      int(t.PaddingMM*imaging.DotsPerMM + 0.5),
 		Align:         imaging.TextAlignNamed(t.Align),
+		AutoRotate:    t.Orientation == AutoRotate,
 	}
 }
+
+// AutoRotate is the Text tab orientation that picks the direction in which
+// the text fits larger.
+const AutoRotate = "Auto-rotate"
 
 // Render draws the saved label for printing (portrait print buffer of
 // size). For a text template, text replaces the saved text if not empty.

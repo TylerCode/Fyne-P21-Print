@@ -32,6 +32,9 @@ type TextOptions struct {
 	// and aligned in the remaining width.
 	PaddingX int
 	Align    TextAlign // how lines sit in that width; centered by default
+	// AutoRotate ignores Orientation and takes whichever direction fits the
+	// text larger (see AutoOrientation).
+	AutoRotate bool
 }
 
 // TextAlign is the horizontal alignment of text lines, in reading direction.
@@ -73,20 +76,10 @@ func RenderTextWithOptions(text string, width, height int, opts TextOptions) (im
 		return nil, err
 	}
 
-	// For vertical, we swap dimensions for initial render, then rotate
-	renderW, renderH := width, height
-	if opts.Orientation == Vertical {
-		renderW, renderH = height, width
+	if opts.AutoRotate {
+		opts.Orientation = AutoOrientation(text, width, height, opts)
 	}
-
-	// Lay the text out in the width left after side padding.
-	pad := opts.PaddingX
-	if maxPad := (renderW - 1) / 2; pad > maxPad {
-		pad = maxPad
-	}
-	if pad < 0 {
-		pad = 0
-	}
+	renderW, renderH, pad := textArea(width, height, opts)
 	textW := renderW - 2*pad
 
 	size := opts.FontSize
@@ -133,6 +126,44 @@ func RenderTextWithOptions(text string, width, height int, opts TextOptions) (im
 	}
 
 	return img, nil
+}
+
+// textArea is the area text is laid out in for opts.Orientation: the
+// render size (lines run along renderW; for Vertical the label buffer is
+// swapped, and the result rotated afterwards) and the side padding,
+// limited to leave at least a pixel.
+func textArea(width, height int, opts TextOptions) (renderW, renderH, pad int) {
+	renderW, renderH = width, height
+	if opts.Orientation == Vertical {
+		renderW, renderH = height, width
+	}
+	pad = min(max(opts.PaddingX, 0), (renderW-1)/2)
+	return renderW, renderH, pad
+}
+
+// AutoOrientation returns the direction in which text fits a width x height
+// label buffer better: whole words before split ones, then the larger size
+// (fitted, or opts.FontSize if set). Ties keep the text along the label
+// (Vertical), the usual way to read a label.
+func AutoOrientation(text string, width, height int, opts TextOptions) Orientation {
+	try := func(o Orientation) (wholeWords bool, size float64) {
+		opts.Orientation = o
+		renderW, renderH, pad := textArea(width, height, opts)
+		textW := renderW - 2*pad
+		size = opts.FontSize
+		if size <= 0 {
+			size = FitFontSize(opts.FontName, text, textW, renderH, opts.WordBreakOnly)
+		}
+		b := layoutText(opts.FontName, text, textW, size, opts.WordBreakOnly)
+		defer b.face.Close()
+		return b.fits(text, textW, renderH, true), size
+	}
+	alongOK, along := try(Vertical)
+	acrossOK, across := try(Horizontal)
+	if acrossOK && (!alongOK || across > along) {
+		return Horizontal
+	}
+	return Vertical
 }
 
 // textBlock is wrapped text at one font size, measured in pixels.

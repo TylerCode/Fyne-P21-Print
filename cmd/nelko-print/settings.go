@@ -9,6 +9,7 @@ import (
 
 	"nelko-print/internal/fonts"
 	"nelko-print/internal/label"
+	"nelko-print/internal/library"
 	"nelko-print/internal/tspl"
 )
 
@@ -70,7 +71,7 @@ func (a *App) loadSettings() {
 		a.invert = s.Invert
 		a.autoRotate = s.AutoRotate
 		a.savedText = s.Text
-		if s.Orientation == "Horizontal" || s.Orientation == "Vertical" {
+		if s.Orientation == "Horizontal" || s.Orientation == "Vertical" || s.Orientation == library.AutoRotate {
 			a.textOrientationName = s.Orientation
 		}
 		for _, f := range fonts.Names {

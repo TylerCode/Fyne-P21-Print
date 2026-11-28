@@ -260,3 +260,34 @@ func TestWrapAtDividers(t *testing.T) {
 		t.Errorf("hyphenated fits at %.2f pt, plain at %.2f pt; hyphen should allow larger", hyph, plain)
 	}
 }
+
+// Auto-rotate turns a few short lines across a long label, where they fit
+// larger, and keeps a long line along it.
+func TestAutoOrientation(t *testing.T) {
+	const w, h = 96, 284 // 14x40 mm buffer: across the head x along the label
+	opts := TextOptions{FontName: fonts.Mono, WordBreakOnly: true, PaddingX: 12}
+	if got := AutoOrientation("1\n2\n3 ABC", w, h, opts); got != Horizontal {
+		t.Errorf("short lines: %v, want Horizontal (across the label)", got)
+	}
+	if got := AutoOrientation("Kitchen drawer", w, h, opts); got != Vertical {
+		t.Errorf("long line: %v, want Vertical (along the label)", got)
+	}
+	// Rendering with AutoRotate is the same as rendering in that direction.
+	opts.AutoRotate = true
+	auto, err := RenderTextWithOptions("1\n2\n3 ABC", w, h, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts.AutoRotate, opts.Orientation = false, Horizontal
+	fixed, _ := RenderTextWithOptions("1\n2\n3 ABC", w, h, opts)
+	if auto.Bounds() != fixed.Bounds() {
+		t.Fatalf("auto %v vs fixed %v", auto.Bounds(), fixed.Bounds())
+	}
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			if auto.At(x, y) != fixed.At(x, y) {
+				t.Fatalf("auto-rotated render differs from Horizontal at %d,%d", x, y)
+			}
+		}
+	}
+}

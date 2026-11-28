@@ -25,6 +25,7 @@ import (
 	"nelko-print/internal/fonts"
 	"nelko-print/internal/imaging"
 	"nelko-print/internal/label"
+	"nelko-print/internal/library"
 	"nelko-print/internal/printer"
 	"nelko-print/internal/tspl"
 )
@@ -442,7 +443,9 @@ func (a *App) buildUI() fyne.CanvasObject {
 	}
 	a.textEntry.SetText(a.savedText) // remembered from the last session
 
-	orientationSelect := widget.NewSelect([]string{"Horizontal", "Vertical"}, func(s string) {
+	// Auto-rotate takes whichever direction fits the text larger, e.g. a
+	// few short lines across a long label.
+	orientationSelect := widget.NewSelect([]string{library.AutoRotate, "Horizontal", "Vertical"}, func(s string) {
 		a.orientation = textOrientation(s)
 		a.textOrientationName = s
 		a.settingsChanged()
@@ -1041,6 +1044,7 @@ func (a *App) updateTextPreview() {
 		FontName:      a.textFont,
 		FontSize:      fontSize,
 		Orientation:   a.orientation,
+		AutoRotate:    a.textOrientationName == library.AutoRotate,
 		Invert:        a.textInvert,
 		WordBreakOnly: a.wordBreakOnly,
 		PaddingX:      int(a.textPaddingMM*imaging.DotsPerMM + 0.5),
