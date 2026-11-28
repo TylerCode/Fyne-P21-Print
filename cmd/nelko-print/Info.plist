@@ -9,6 +9,8 @@
 -->
 <plist version="1.0">
 <dict>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
 	<string>io.github.fyne-p21-print</string>
 	<key>CFBundleName</key>

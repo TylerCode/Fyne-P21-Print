@@ -50,6 +50,16 @@ app-macos: build-macos
 	mkdir -p "$(MACOS_APP)/Contents/MacOS" "$(MACOS_APP)/Contents/Resources"
 	cp nelko-print "$(MACOS_APP)/Contents/MacOS/nelko-print"
 	cp cmd/nelko-print/Info.plist "$(MACOS_APP)/Contents/Info.plist"
+	# Finder icon, from the app icon (scripts/render-icon.sh renders that).
+	mkdir -p AppIcon.iconset
+	for s in 16 32 128 256 512; do \
+		sips -z $$s $$s cmd/nelko-print/icon.png --out AppIcon.iconset/icon_$${s}x$${s}.png > /dev/null; \
+	done
+	for s in 16 32 128 256; do \
+		sips -z $$((s*2)) $$((s*2)) cmd/nelko-print/icon.png --out AppIcon.iconset/icon_$${s}x$${s}@2x.png > /dev/null; \
+	done
+	iconutil -c icns AppIcon.iconset -o "$(MACOS_APP)/Contents/Resources/AppIcon.icns"
+	rm -r AppIcon.iconset
 	codesign --force --sign "$(MACOS_SIGN_IDENTITY)" "$(MACOS_APP)"
 
 # Copy the app bundle to ~/Applications
