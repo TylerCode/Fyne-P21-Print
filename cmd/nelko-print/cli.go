@@ -368,7 +368,9 @@ func listPrinters(stdout, stderr io.Writer) int {
 
 func scanBLE(stderr io.Writer) ([]printer.BluetoothDevice, error) {
 	if err := ble.WaitForBLEPermission(func() {
-		fmt.Fprintln(stderr, "Allow Bluetooth access for Nelko P21 Print in the macOS prompt…")
+		// After an update macOS may take a few seconds to re-check the
+		// permission without asking, so don't claim a prompt is showing.
+		fmt.Fprintln(stderr, "Checking Bluetooth access… if macOS asks, allow it for Nelko P21 Print.")
 	}); err != nil {
 		return nil, err
 	}
@@ -422,7 +424,10 @@ func connectBLEForCLI(target string, prefs appPrefs, stderr io.Writer) (*printer
 		dev = &devs[0] // last used printer not around: take the first found
 	}
 	if dev == nil {
-		return nil, errors.New("no Bluetooth LE printer found (is it switched on? see --list-printers)")
+		if strings.HasPrefix(strings.ToLower(target), "ble:") {
+			return nil, fmt.Errorf("printer %s not found over Bluetooth LE: is it switched on and nearby? (--list-printers shows what is found)", want)
+		}
+		return nil, errors.New("no printer found over Bluetooth LE: is the P21 switched on and nearby? (--list-printers shows what is found)")
 	}
 	fmt.Fprintf(stderr, "Connecting to %s…\n", dev.Name)
 	return ble.ConnectBLE(dev.MAC, 20*time.Second)
