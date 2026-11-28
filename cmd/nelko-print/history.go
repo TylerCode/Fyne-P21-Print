@@ -37,6 +37,7 @@ type textHistoryEntry struct {
 	Invert        bool      `json:"invert"`
 	WordBreakOnly bool      `json:"wordBreakOnly"`
 	PaddingMM     float64   `json:"paddingMM"`
+	Align         string    `json:"align,omitempty"` // "Left", "Center" or "Right"
 	PrintedAt     time.Time `json:"printedAt"`
 }
 

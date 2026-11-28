@@ -37,6 +37,7 @@ type savedSettings struct {
 	FitText       bool    `json:"fitText"`
 	TextInvert    bool    `json:"textInvert"`
 	WordBreakOnly bool    `json:"wordBreakOnly"`
+	TextAlign     string  `json:"textAlign,omitempty"`
 }
 
 // settingsSaver debounces saving; ready stays false while buildUI runs,
@@ -83,6 +84,9 @@ func (a *App) loadSettings() {
 		a.fitText = s.FitText
 		a.textInvert = s.TextInvert
 		a.wordBreakOnly = s.WordBreakOnly
+		if s.TextAlign == label.AlignLeft || s.TextAlign == label.AlignRight {
+			a.textAlign = s.TextAlign
+		}
 	}
 	if data := prefs.String(prefDesign); data != "" {
 		if doc, err := label.UnmarshalDocument([]byte(data)); err == nil {
@@ -126,6 +130,7 @@ func (a *App) saveSettings() {
 		FitText:       a.fitText,
 		TextInvert:    a.textInvert,
 		WordBreakOnly: a.wordBreakOnly,
+		TextAlign:     a.textAlign,
 	}
 	if a.textEntry != nil {
 		s.Text = a.textEntry.Text

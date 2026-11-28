@@ -57,6 +57,7 @@ type TextLabel struct {
 	Invert        bool    `json:"invert"`
 	WordBreakOnly bool    `json:"wordBreakOnly"`
 	PaddingMM     float64 `json:"paddingMM"`
+	Align         string  `json:"align,omitempty"` // "Left", "Center" or "Right"; "" = center
 }
 
 // Item is one saved label.
@@ -203,6 +204,7 @@ func (t TextLabel) Options() imaging.TextOptions {
 		Invert:        t.Invert,
 		WordBreakOnly: t.WordBreakOnly,
 		PaddingX:      int(t.PaddingMM*imaging.DotsPerMM + 0.5),
+		Align:         imaging.TextAlignNamed(t.Align),
 	}
 }
 

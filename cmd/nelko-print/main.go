@@ -91,6 +91,7 @@ type App struct {
 	fontSize      float64 // points, used when fitText is off
 	fitText       bool    // pick the largest size that fits the label
 	textPaddingMM float64 // clear space at the label's sides, in mm
+	textAlign     string  // label.AlignLeft/Center/Right
 	textFont      string  // fonts.Regular/Bold/Mono
 
 	// Remembered settings (settings.go).
@@ -488,7 +489,7 @@ func (a *App) buildUI() fyne.CanvasObject {
 		paddingLabel.SetText(fmt.Sprintf("%.1f mm", a.textPaddingMM))
 	}
 	setPaddingLabel()
-	paddingSlider := widget.NewSlider(0, 5)
+	paddingSlider := widget.NewSlider(0, 10)
 	paddingSlider.Step = 0.5
 	paddingSlider.Value = a.textPaddingMM
 	paddingSlider.OnChanged = func(v float64) {
@@ -512,8 +513,21 @@ func (a *App) buildUI() fyne.CanvasObject {
 		a.updateTextPreview()
 	}
 
+	// Alignment of the lines in reading direction. With left or right,
+	// the side padding is the gap to that end of the label.
+	if a.textAlign == "" {
+		a.textAlign = label.AlignCenter
+	}
+	alignSelect := widget.NewSelect([]string{label.AlignLeft, label.AlignCenter, label.AlignRight}, func(s string) {
+		a.textAlign = s
+		a.settingsChanged()
+		a.updateTextPreview()
+	})
+	alignSelect.SetSelected(a.textAlign)
+
 	textSettings := widget.NewForm(
 		widget.NewFormItem("Orientation", orientationSelect),
+		widget.NewFormItem("Align", alignSelect),
 		widget.NewFormItem("Font", fontSelect),
 		widget.NewFormItem("Font Size", fontSizeSlider),
 		widget.NewFormItem("", fitTextCheck),
@@ -534,6 +548,7 @@ func (a *App) buildUI() fyne.CanvasObject {
 			Invert:        a.textInvert,
 			WordBreakOnly: a.wordBreakOnly,
 			PaddingMM:     a.textPaddingMM,
+			Align:         a.textAlign,
 		}
 	}
 	// Restore a history entry through the widgets, so their callbacks keep
@@ -548,6 +563,10 @@ func (a *App) buildUI() fyne.CanvasObject {
 		fontSizeSlider.SetValue(e.FontSize) // unticks "fit"; set it after
 		fitTextCheck.SetChecked(e.FitText)
 		paddingSlider.SetValue(e.PaddingMM)
+		if e.Align == "" {
+			e.Align = label.AlignCenter // entries saved before alignment existed
+		}
+		alignSelect.SetSelected(e.Align)
 		textInvertCheck.SetChecked(e.Invert)
 		wordBreakCheck.SetChecked(e.WordBreakOnly)
 		a.textEntry.SetText(e.Text)
@@ -1025,6 +1044,7 @@ func (a *App) updateTextPreview() {
 		Invert:        a.textInvert,
 		WordBreakOnly: a.wordBreakOnly,
 		PaddingX:      int(a.textPaddingMM*imaging.DotsPerMM + 0.5),
+		Align:         imaging.TextAlignNamed(a.textAlign),
 	}
 
 	img, err := imaging.RenderTextWithOptions(text, a.labelSize.PixelW, a.labelSize.PixelH, opts)

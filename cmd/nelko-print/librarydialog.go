@@ -43,6 +43,7 @@ func textLabelFromEntry(e textHistoryEntry) *library.TextLabel {
 	return &library.TextLabel{
 		Text: e.Text, Orientation: e.Orientation, FontName: e.FontName, FitText: e.FitText,
 		FontSize: e.FontSize, Invert: e.Invert, WordBreakOnly: e.WordBreakOnly, PaddingMM: e.PaddingMM,
+		Align: e.Align,
 	}
 }
 
@@ -50,6 +51,7 @@ func entryFromTextLabel(t *library.TextLabel, size string) textHistoryEntry {
 	return textHistoryEntry{
 		Text: t.Text, LabelSize: size, Orientation: t.Orientation, FontName: t.FontName, FitText: t.FitText,
 		FontSize: t.FontSize, Invert: t.Invert, WordBreakOnly: t.WordBreakOnly, PaddingMM: t.PaddingMM,
+		Align: t.Align,
 	}
 }
 

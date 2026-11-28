@@ -29,8 +29,30 @@ type TextOptions struct {
 	WordBreakOnly bool // Only break lines on spaces, not mid-word
 	// PaddingX is extra space in pixels kept clear at both ends of each
 	// line, i.e. at the label's sides in reading direction. Text is fitted
-	// and centered in the remaining width.
+	// and aligned in the remaining width.
 	PaddingX int
+	Align    TextAlign // how lines sit in that width; centered by default
+}
+
+// TextAlign is the horizontal alignment of text lines, in reading direction.
+type TextAlign int
+
+const (
+	AlignCenter TextAlign = iota
+	AlignLeft
+	AlignRight
+)
+
+// TextAlignNamed maps "Left", "Center" or "Right" (as stored in labels and
+// shown in the UI) to a TextAlign. Anything else is centered.
+func TextAlignNamed(name string) TextAlign {
+	switch name {
+	case "Left":
+		return AlignLeft
+	case "Right":
+		return AlignRight
+	}
+	return AlignCenter
 }
 
 // DotsPerMM converts millimetres to printer dots (203 dpi).
@@ -90,8 +112,16 @@ func RenderTextWithOptions(text string, width, height int, opts TextOptions) (im
 	d := font.Drawer{Dst: img, Src: &image.Uniform{fgColor}, Face: block.face}
 	y := (renderH-block.inkH)/2 - block.inkTop
 	for _, line := range block.lines {
-		// Center each line horizontally
-		x := pad + (textW-measureString(block.face, line))/2
+		// Lines were wrapped to textW less a margin at each end, so that
+		// margin stays clear whichever way they are aligned.
+		w := measureString(block.face, line)
+		x := pad + (textW-w)/2
+		switch opts.Align {
+		case AlignLeft:
+			x = pad + textMarginX
+		case AlignRight:
+			x = pad + textW - textMarginX - w
+		}
 		d.Dot = fixed.P(x, y)
 		d.DrawString(line)
 		y += block.lineH

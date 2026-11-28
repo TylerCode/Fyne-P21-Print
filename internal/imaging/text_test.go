@@ -174,3 +174,53 @@ func TestAutoFitWithEmoji(t *testing.T) {
 		t.Errorf("emoji label ink %v unexpectedly small vs %v", with, without)
 	}
 }
+
+// inkSpanX returns the leftmost and rightmost dark columns of img.
+func inkSpanX(img image.Image) (minX, maxX int) {
+	b := img.Bounds()
+	minX, maxX = b.Max.X, -1
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			if r, _, _, _ := img.At(x, y).RGBA(); r < 0x8000 {
+				minX, maxX = min(minX, x), max(maxX, x)
+			}
+		}
+	}
+	return minX, maxX
+}
+
+// Left and right alignment put short text against the padded edge, so the
+// side padding is the gap to that end of the label.
+func TestRenderTextAlign(t *testing.T) {
+	const w, h, pad = 284, 96, 32 // landscape label, 4 mm padding
+	render := func(a TextAlign) (int, int) {
+		img, err := RenderTextWithOptions("Hi", w, h, TextOptions{FontSize: 14, PaddingX: pad, Align: a})
+		if err != nil {
+			t.Fatal(err)
+		}
+		minX, maxX := inkSpanX(img)
+		if maxX < 0 {
+			t.Fatal("no ink rendered")
+		}
+		return minX, maxX
+	}
+	near := func(got, want int) bool { return got >= want-3 && got <= want+3 }
+
+	if l, _ := render(AlignLeft); !near(l, pad+textMarginX) {
+		t.Errorf("left: ink starts at x=%d, want about %d", l, pad+textMarginX)
+	}
+	if _, r := render(AlignRight); !near(r, w-pad-textMarginX-1) {
+		t.Errorf("right: ink ends at x=%d, want about %d", r, w-pad-textMarginX-1)
+	}
+	if l, r := render(AlignCenter); !near(l, w-1-r) {
+		t.Errorf("center: ink spans x=%d..%d, not centered in %d", l, r, w)
+	}
+}
+
+func TestTextAlignNamed(t *testing.T) {
+	for name, want := range map[string]TextAlign{"Left": AlignLeft, "Center": AlignCenter, "Right": AlignRight, "": AlignCenter} {
+		if got := TextAlignNamed(name); got != want {
+			t.Errorf("TextAlignNamed(%q) = %v, want %v", name, got, want)
+		}
+	}
+}
