@@ -133,7 +133,7 @@ func main() {
 		textInvert:    false,
 		wordBreakOnly: true,
 		designDoc:     &label.Document{},
-		activeTab:     "Image",
+		activeTab:     "Designer", // default tab, as in the official app
 		autoRotate:    true,
 	}
 
@@ -498,11 +498,12 @@ func (a *App) buildUI() fyne.CanvasObject {
 	)
 
 	// === TABS ===
+	designerTab := container.NewTabItem("Designer", a.buildDesignerTab())
 	tabs := container.NewAppTabs(
 		container.NewTabItem("Image", imageTab),
 		container.NewTabItem("Text", textTab),
 		container.NewTabItem("Cable", a.buildCableTab()),
-		container.NewTabItem("Designer", a.buildDesignerTab()),
+		designerTab,
 	)
 	tabs.OnSelected = func(ti *container.TabItem) {
 		a.activeTab = ti.Text
@@ -514,6 +515,10 @@ func (a *App) buildUI() fyne.CanvasObject {
 	a.previewImg.SetMinSize(fyne.NewSize(150, 60))
 	a.previewImg.FillMode = canvas.ImageFillContain
 	go a.watchPreviewScreen()
+
+	// Open on the Designer, like the official Nelko app. Selected here,
+	// once the preview it renders into exists.
+	tabs.Select(designerTab)
 
 	// Left panel - Connection and Settings
 	leftPanel := container.NewVBox(
@@ -1066,6 +1071,12 @@ func (a *App) showPreview(dots image.Image) {
 	a.previewMu.Lock()
 	defer a.previewMu.Unlock()
 	a.previewDots = dots
+	// Widgets fire callbacks while buildUI is still running (e.g. the label
+	// size dropdown); the preview widget may not exist yet. The tab is
+	// rendered again once it is selected.
+	if a.previewImg == nil {
+		return
+	}
 	a.renderPreviewLocked()
 }
 
