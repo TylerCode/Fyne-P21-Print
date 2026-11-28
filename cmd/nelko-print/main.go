@@ -108,8 +108,11 @@ type App struct {
 	cable cableTab
 
 	// Designer mode
-	designDoc    *label.Document
-	sizeSelect   *widget.Select // label size; set when loading a design
+	designDoc  *label.Document
+	sizeSelect *widget.Select // label size; set when loading a design
+
+	tabs         *container.AppTabs
+	tabItems     map[string]*container.TabItem // by title, for opening saved labels
 	designCanvas *labelCanvas
 	designProps  *fyne.Container
 
@@ -534,6 +537,11 @@ func (a *App) buildUI() fyne.CanvasObject {
 		container.NewTabItem("Text", textTab),
 		container.NewTabItem("Cable", a.buildCableTab()),
 	)
+	a.tabs = tabs
+	a.tabItems = map[string]*container.TabItem{}
+	for _, ti := range tabs.Items {
+		a.tabItems[ti.Text] = ti
+	}
 	tabs.OnSelected = func(ti *container.TabItem) {
 		a.activeTab = ti.Text
 		a.refreshActivePreview()
@@ -567,6 +575,7 @@ func (a *App) buildUI() fyne.CanvasObject {
 		densityScale,
 		widget.NewLabel("Copies"),
 		copiesEntry,
+		widget.NewButtonWithIcon("Label library…", theme.StorageIcon(), a.showLibrary),
 		widget.NewSeparator(),
 		a.printBtn,
 	)
