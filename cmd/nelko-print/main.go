@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -195,6 +196,21 @@ const (
 	defaultTextPaddingMM = 1.0
 )
 
+// Copies per print job, and the count above which the UI warns.
+const (
+	maxCopies       = 99
+	copiesWarnAbove = 5
+)
+
+// parseCopies reads the Copies field: a whole number from 1 to maxCopies.
+func parseCopies(s string) (int, error) {
+	n, err := strconv.Atoi(strings.TrimSpace(s))
+	if err != nil || n < 1 || n > maxCopies {
+		return 0, fmt.Errorf("enter a number from 1 to %d", maxCopies)
+	}
+	return n, nil
+}
+
 // defaultDensity is the print density the app starts with (TSPL DENSITY 0-15).
 const defaultDensity = 10
 
@@ -336,16 +352,35 @@ func (a *App) buildUI() fyne.CanvasObject {
 		caption("Lighter", fyne.TextAlignLeading),
 		caption("Darker", fyne.TextAlignTrailing))
 
+	// Copies: 1..maxCopies. Anything else marks the field invalid and blocks
+	// printing (it used to keep the previous number silently); more than
+	// copiesWarnAbove shows how many labels will come out.
+	copiesWarning := widget.NewLabel("")
+	copiesWarning.Importance = widget.WarningImportance
+	copiesWarning.Wrapping = fyne.TextWrapWord
+	copiesWarning.Hide()
 	copiesEntry := widget.NewEntry()
-	copiesEntry.SetText(fmt.Sprint(a.copies))
+	copiesEntry.Validator = func(s string) error {
+		_, err := parseCopies(s)
+		return err
+	}
 	copiesEntry.OnChanged = func(s string) {
-		var n int
-		fmt.Sscanf(s, "%d", &n)
-		if n > 0 {
-			a.copies = n
-			a.settingsChanged()
+		n, err := parseCopies(s)
+		if err != nil {
+			a.copies = 0 // print() refuses until fixed
+			copiesWarning.Hide()
+			return
+		}
+		a.copies = n
+		a.settingsChanged()
+		if n > copiesWarnAbove {
+			copiesWarning.SetText(fmt.Sprintf("⚠ This prints %d labels.", n))
+			copiesWarning.Show()
+		} else {
+			copiesWarning.Hide()
 		}
 	}
+	copiesEntry.SetText(fmt.Sprint(a.copies))
 
 	// Print button
 	a.printBtn = widget.NewButton("Print", func() {
@@ -571,6 +606,7 @@ func (a *App) buildUI() fyne.CanvasObject {
 		densityScale,
 		widget.NewLabel("Copies"),
 		copiesEntry,
+		copiesWarning,
 		// Saved labels and printed labels, side by side.
 		container.NewGridWithColumns(2,
 			widget.NewButtonWithIcon("Label library…", theme.StorageIcon(), a.showLibrary),
@@ -993,6 +1029,10 @@ func (a *App) print() {
 
 	if a.sourceImg == nil {
 		dialog.ShowError(fmt.Errorf("no image loaded"), a.window)
+		return
+	}
+	if a.copies < 1 || a.copies > maxCopies {
+		dialog.ShowError(fmt.Errorf("enter a number of copies from 1 to %d", maxCopies), a.window)
 		return
 	}
 

@@ -128,6 +128,10 @@ func runCLI(args []string, stdout, stderr io.Writer) int {
 	if copies <= 0 {
 		copies = 1
 	}
+	if copies > maxCopies {
+		fmt.Fprintf(stderr, "error: --copies must be from 1 to %d\n", maxCopies)
+		return 2
+	}
 	if density < 0 || density > 15 {
 		density = defaultDensity
 		if prefs.settings.Density >= 0 && prefs.settings.Density <= 15 && prefs.loaded {

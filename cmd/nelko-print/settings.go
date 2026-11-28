@@ -60,7 +60,7 @@ func (a *App) loadSettings() {
 		if s.Density >= 0 && s.Density <= 15 {
 			a.density = s.Density
 		}
-		if s.Copies >= 1 && s.Copies <= 999 {
+		if s.Copies >= 1 && s.Copies <= maxCopies {
 			a.copies = s.Copies
 		}
 		a.threshold = s.Threshold

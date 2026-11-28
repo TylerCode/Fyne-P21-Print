@@ -124,3 +124,23 @@ func TestCLIListTemplatesAndVersion(t *testing.T) {
 		t.Errorf("--help should exit 0, got %d", code)
 	}
 }
+
+func TestParseCopies(t *testing.T) {
+	for s, want := range map[string]int{"1": 1, " 5 ": 5, "99": 99} {
+		if n, err := parseCopies(s); err != nil || n != want {
+			t.Errorf("parseCopies(%q) = %d, %v; want %d", s, n, err, want)
+		}
+	}
+	for _, s := range []string{"0", "-1", "100", "", "two", "1.5"} {
+		if _, err := parseCopies(s); err == nil {
+			t.Errorf("parseCopies(%q) should be an error", s)
+		}
+	}
+}
+
+func TestCLICopiesLimit(t *testing.T) {
+	code, _, stderr := runTestCLI(t, "--text", "x", "--copies", "100")
+	if code != 2 || !strings.Contains(stderr, "--copies must be from 1 to 99") {
+		t.Errorf("exit %d, %q", code, stderr)
+	}
+}
