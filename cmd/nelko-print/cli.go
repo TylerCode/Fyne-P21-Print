@@ -332,7 +332,9 @@ func cliLibrary(p appPrefs) library.Library {
 // macOS applies this app's Bluetooth permission instead of the terminal's.
 func withBluetooth(stderr io.Writer, fn func() int) int {
 	if !selfspawn.Needed() {
-		return fn()
+		// Bluetooth needs the macOS event loop running (see
+		// ble.RunWithMainLoop); this exits the process when fn is done.
+		ble.RunWithMainLoop(fn)
 	}
 	code, err := selfspawn.Run()
 	if err != nil {
