@@ -242,16 +242,6 @@ func (c *RFCOMMConnection) Close() error {
 	return nil
 }
 
-// IsDeviceReady checks if the COM port exists
-func (c *RFCOMMConnection) IsDeviceReady() bool {
-	if c.DevicePath == "" {
-		return false
-	}
-	// On Windows, we can't easily check if a COM port is available
-	// without trying to open it, so we just return true
-	return true
-}
-
 // GetExistingRFCOMMConnections returns available COM ports on Windows
 func GetExistingRFCOMMConnections() ([]string, error) {
 	return ListSerialPorts()

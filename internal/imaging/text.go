@@ -5,7 +5,6 @@ import (
 	"image/color"
 	"image/draw"
 	"strings"
-	"unicode"
 
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/basicfont"
@@ -43,14 +42,6 @@ const (
 	textMarginY = 4   // px kept clear above and below the text block
 	minFontSize = 4.0
 )
-
-// RenderText creates an image from text (legacy wrapper)
-func RenderText(text string, width, height int, fontSize float64, orientation Orientation) (image.Image, error) {
-	return RenderTextWithOptions(text, width, height, TextOptions{
-		FontSize:    fontSize,
-		Orientation: orientation,
-	})
-}
 
 // RenderTextWithOptions creates an image from text with full options. The
 // text block is centered on its ink (not its line boxes), so auto-fitted text
@@ -340,18 +331,8 @@ func RotatePreviewForDisplay(img image.Image) image.Image {
 	return rotate90CCW(img)
 }
 
-// IsWhitespace checks if a rune is whitespace
-func IsWhitespace(r rune) bool {
-	return unicode.IsSpace(r)
-}
-
 // MeasureString returns the pixel width of s rendered with face.
 func MeasureString(face font.Face, s string) int { return measureString(face, s) }
-
-// WrapText wraps text to maxWidth, breaking anywhere.
-func WrapText(text string, face font.Face, maxWidth int) []string {
-	return wrapText(text, face, maxWidth)
-}
 
 // WrapWordOnly wraps text to maxWidth, breaking only at spaces.
 func WrapWordOnly(text string, face font.Face, maxWidth int) []string {

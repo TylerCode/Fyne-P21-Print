@@ -639,10 +639,9 @@ func (a *App) refreshBluetoothDevices() {
 }
 
 func (a *App) refreshPorts() {
-	// Look for /dev/rfcomm* devices (Linux)
-	ports, _ := printer.FindRFCOMMDevices()
-
-	// Add platform-detected serial ports (COM* on Windows, /dev/cu.* on macOS, etc.)
+	// Platform-detected serial ports: COM* on Windows, /dev/cu.* on macOS,
+	// /dev/rfcomm* and USB serial on Linux.
+	var ports []string
 	if platPorts, err := printer.ListSerialPorts(); err == nil {
 		for _, p := range platPorts {
 			found := false

@@ -230,15 +230,6 @@ func (c *RFCOMMConnection) Close() error {
 	return nil
 }
 
-// IsDeviceReady checks if the RFCOMM device is still available
-func (c *RFCOMMConnection) IsDeviceReady() bool {
-	if c.DevicePath == "" {
-		return false
-	}
-	_, err := os.Stat(c.DevicePath)
-	return err == nil
-}
-
 // GetExistingRFCOMMConnections returns currently active RFCOMM connections
 func GetExistingRFCOMMConnections() ([]string, error) {
 	out, err := exec.Command("rfcomm", "-a").Output()

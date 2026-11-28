@@ -86,15 +86,6 @@ func (c *RFCOMMConnection) Close() error {
 	return nil
 }
 
-// IsDeviceReady checks if the serial device still exists.
-func (c *RFCOMMConnection) IsDeviceReady() bool {
-	if c.DevicePath == "" {
-		return false
-	}
-	_, err := os.Stat(c.DevicePath)
-	return err == nil
-}
-
 // GetExistingRFCOMMConnections returns available serial ports on macOS.
 func GetExistingRFCOMMConnections() ([]string, error) {
 	return ListSerialPorts()
