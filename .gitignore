@@ -31,4 +31,7 @@ go.work.sum
 # .idea/
 # .vscode/
 .claude/settings.local.json
-nelko-print
+/nelko-print
+
+# go-winres output (scripts/build-windows.sh)
+*.syso

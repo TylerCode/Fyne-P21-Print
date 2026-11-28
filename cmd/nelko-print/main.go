@@ -1,11 +1,13 @@
 package main
 
 import (
+	_ "embed"
 	"fmt"
 	"image"
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"fyne.io/fyne/v2"
@@ -23,6 +25,9 @@ import (
 	"nelko-print/internal/tspl"
 )
 
+//go:embed icon.png
+var appIcon []byte
+
 const (
 	AppVersion = "1.3.0"
 	AppName    = "Nelko P21 Print"
@@ -33,8 +38,21 @@ type App struct {
 	window     fyne.Window
 	printer    *printer.Printer
 	rfcommConn *printer.RFCOMMConnection
-	sourceImg  image.Image
+	sourceImg  image.Image // what Print sends; follows the active tab
+	loadedImg  image.Image // last image loaded on the Image tab
 	previewImg *canvas.Image
+
+	// previewDots is the current preview at printer resolution (one pixel
+	// per dot); previewImg shows it simulated at actual size.
+	previewMu      sync.Mutex
+	previewDots    image.Image
+	previewPxPerMM float64
+	previewScale   float32
+
+	// activeTab is the title of the selected editing tab. The shared preview
+	// and the Print button follow it, so each tab's settings are re-applied
+	// when it is selected.
+	activeTab string
 
 	// Settings
 	labelSize tspl.LabelSize
@@ -45,6 +63,7 @@ type App struct {
 
 	// Widgets that need updating
 	statusLabel    *widget.Label
+	batteryLabel   *widget.Label
 	connectBtn     *widget.Button
 	printBtn       *widget.Button
 	btDeviceSelect *widget.Select
@@ -57,9 +76,11 @@ type App struct {
 	// Text mode
 	textEntry     *widget.Entry
 	orientation   imaging.Orientation
-	fontSize      float64
 	textInvert    bool
 	wordBreakOnly bool
+
+	// Cable mode
+	cable cableTab
 
 	// Designer mode
 	designDoc    *label.Document
@@ -72,6 +93,7 @@ type App struct {
 
 func main() {
 	a := app.New()
+	a.SetIcon(fyne.NewStaticResource("icon.png", appIcon))
 	w := a.NewWindow(fmt.Sprintf("%s v%s", AppName, AppVersion))
 	w.Resize(fyne.NewSize(720, 660))
 
@@ -83,11 +105,11 @@ func main() {
 		threshold:     128,
 		copies:        1,
 		invert:        false,
-		fontSize:      24,
-		orientation:   imaging.Horizontal,
+		orientation:   imaging.Vertical, // "Horizontal" in the UI, see textOrientation
 		textInvert:    false,
-		wordBreakOnly: false,
+		wordBreakOnly: true,
 		designDoc:     &label.Document{},
+		activeTab:     "Image",
 	}
 
 	// Set up menu
@@ -143,6 +165,7 @@ func (a *App) cleanup() {
 func (a *App) buildUI() fyne.CanvasObject {
 	// Status bar
 	a.statusLabel = widget.NewLabel("Not connected")
+	a.batteryLabel = widget.NewLabel("")
 
 	// === BLUETOOTH CONNECTION SECTION ===
 	btLabel := widget.NewLabel("Bluetooth Printer:")
@@ -200,7 +223,7 @@ func (a *App) buildUI() fyne.CanvasObject {
 				if a.designCanvas != nil {
 					a.designCanvas.SetSize(size)
 				}
-				a.updatePreview()
+				a.refreshActivePreview()
 				break
 			}
 		}
@@ -266,21 +289,10 @@ func (a *App) buildUI() fyne.CanvasObject {
 	}
 
 	orientationSelect := widget.NewSelect([]string{"Horizontal", "Vertical"}, func(s string) {
-		if s == "Vertical" {
-			a.orientation = imaging.Vertical
-		} else {
-			a.orientation = imaging.Horizontal
-		}
+		a.orientation = textOrientation(s)
 		a.updateTextPreview()
 	})
 	orientationSelect.SetSelected("Horizontal")
-
-	fontSizeSlider := widget.NewSlider(4, 72) // Reduced min from 8 to 4
-	fontSizeSlider.Value = a.fontSize
-	fontSizeSlider.OnChanged = func(f float64) {
-		a.fontSize = f
-		a.updateTextPreview()
-	}
 
 	textInvertCheck := widget.NewCheck("Invert", func(b bool) {
 		a.textInvert = b
@@ -291,10 +303,10 @@ func (a *App) buildUI() fyne.CanvasObject {
 		a.wordBreakOnly = b
 		a.updateTextPreview()
 	})
+	wordBreakCheck.SetChecked(a.wordBreakOnly)
 
 	textSettings := widget.NewForm(
 		widget.NewFormItem("Orientation", orientationSelect),
-		widget.NewFormItem("Font Size", fontSizeSlider),
 		widget.NewFormItem("", textInvertCheck),
 		widget.NewFormItem("", wordBreakCheck),
 	)
@@ -302,24 +314,26 @@ func (a *App) buildUI() fyne.CanvasObject {
 	textTab := container.NewVBox(
 		a.textEntry,
 		textSettings,
+		widget.NewLabel("Text is sized automatically to fill the label."),
 	)
 
 	// === TABS ===
 	tabs := container.NewAppTabs(
 		container.NewTabItem("Image", imageTab),
 		container.NewTabItem("Text", textTab),
+		container.NewTabItem("Cable", a.buildCableTab()),
 		container.NewTabItem("Designer", a.buildDesignerTab()),
 	)
 	tabs.OnSelected = func(ti *container.TabItem) {
-		if ti.Text == "Designer" {
-			a.renderDesignPreview()
-		}
+		a.activeTab = ti.Text
+		a.refreshActivePreview()
 	}
 
 	// Preview
 	a.previewImg = canvas.NewImageFromImage(nil)
-	a.previewImg.SetMinSize(fyne.NewSize(150, 160))
+	a.previewImg.SetMinSize(fyne.NewSize(150, 60))
 	a.previewImg.FillMode = canvas.ImageFillContain
+	go a.watchPreviewScreen()
 
 	// Left panel - Connection and Settings
 	leftPanel := container.NewVBox(
@@ -351,7 +365,7 @@ func (a *App) buildUI() fyne.CanvasObject {
 
 	return container.NewBorder(
 		nil,
-		container.NewHBox(a.statusLabel),
+		container.NewBorder(nil, nil, nil, a.batteryLabel, a.statusLabel),
 		nil, nil,
 		content,
 	)
@@ -512,11 +526,6 @@ func (a *App) connectBluetooth() {
 		a.connectBtn.Enable()
 		a.statusLabel.SetText(fmt.Sprintf("Connected to %s via %s", device.Name, conn.DevicePath))
 
-		// Try to get battery
-		if batt, err := p.GetBattery(); err == nil {
-			a.statusLabel.SetText(fmt.Sprintf("Connected to %s (Battery: %d%%)", device.Name, batt))
-		}
-
 		// Connected: allow printing. print() guards against an empty design.
 		a.printBtn.Enable()
 		a.startHealthMonitor()
@@ -549,11 +558,6 @@ func (a *App) connectManualPort() {
 	a.connectBtn.SetText("Disconnect")
 	a.statusLabel.SetText(fmt.Sprintf("Connected to %s", port))
 
-	// Try to get battery
-	if batt, err := p.GetBattery(); err == nil {
-		a.statusLabel.SetText(fmt.Sprintf("Connected to %s (Battery: %d%%)", port, batt))
-	}
-
 	// Connected: allow printing. print() guards against an empty design.
 	a.printBtn.Enable()
 	a.startHealthMonitor()
@@ -566,23 +570,51 @@ func (a *App) startHealthMonitor() {
 	stop := make(chan struct{})
 	a.healthStop = stop
 	go func() {
-		t := time.NewTicker(5 * time.Second)
+		// Battery right away, then every minute. The query doubles as the
+		// liveness check: Alive() cannot tell on Windows, where COM ports
+		// stay open after the printer powers off.
+		t := time.NewTicker(time.Minute)
 		defer t.Stop()
+		misses := 0
 		for {
+			p := a.printer
+			if p == nil {
+				return
+			}
+			if !p.Alive() {
+				a.statusLabel.SetText("⚠ Printer disconnected (Bluetooth link lost / powered off)")
+			}
+			if b, err := p.GetBattery(); err == nil {
+				misses = 0
+				a.showBattery(b)
+			} else if misses++; misses >= 2 {
+				a.batteryLabel.SetText("Battery: no reply")
+			}
 			select {
 			case <-stop:
 				return
 			case <-t.C:
-				p := a.printer
-				if p == nil {
-					return
-				}
-				if !p.Alive() {
-					a.statusLabel.SetText("⚠ Printer disconnected (Bluetooth link lost / powered off)")
-				}
 			}
 		}
 	}()
+}
+
+func (a *App) showBattery(b printer.Battery) {
+	switch {
+	case b.Charging:
+		a.batteryLabel.SetText(fmt.Sprintf("Battery %d%% (charging)", b.Level))
+	case b.Level >= 99:
+		// Also what it reports on USB power without the charging flag.
+		a.batteryLabel.SetText("Battery 99%+")
+	default:
+		a.batteryLabel.SetText(fmt.Sprintf("Battery %d%%", b.Level))
+	}
+	if b.Level <= 15 && !b.Charging {
+		a.batteryLabel.Importance = widget.DangerImportance
+	} else {
+		a.batteryLabel.Importance = widget.MediumImportance
+	}
+	a.batteryLabel.Refresh()
 }
 
 func (a *App) stopHealthMonitor() {
@@ -618,6 +650,7 @@ func (a *App) disconnect() {
 	a.btDeviceSelect.Enable()
 	a.refreshBTBtn.Enable()
 	a.statusLabel.SetText("Disconnected")
+	a.batteryLabel.SetText("")
 	a.printBtn.Disable()
 }
 
@@ -638,6 +671,7 @@ func (a *App) loadImage() {
 			return
 		}
 
+		a.loadedImg = img
 		a.sourceImg = img
 		a.updatePreview()
 
@@ -650,6 +684,34 @@ func (a *App) loadImage() {
 	fd.Show()
 }
 
+// refreshActivePreview re-renders the shared preview (and a.sourceImg, which
+// Print uses) from the selected tab's own content and settings.
+func (a *App) refreshActivePreview() {
+	switch a.activeTab {
+	case "Text":
+		a.updateTextPreview()
+	case "Cable":
+		a.updateCablePreview()
+	case "Designer":
+		a.renderDesignPreview()
+	default:
+		a.sourceImg = a.loadedImg
+		if a.sourceImg == nil {
+			a.clearPreview()
+			return
+		}
+		a.updatePreview()
+	}
+}
+
+func (a *App) clearPreview() {
+	// sizeSelect.SetSelected fires before the preview widget exists.
+	if a.previewImg == nil {
+		return
+	}
+	a.showPreview(nil)
+}
+
 func (a *App) updatePreview() {
 	if a.sourceImg == nil {
 		return
@@ -659,23 +721,91 @@ func (a *App) updatePreview() {
 	mono := imaging.ToMonochrome(a.sourceImg, a.labelSize.PixelW, a.labelSize.PixelH, a.threshold, a.invert)
 	preview := imaging.PreviewMonochrome(mono, a.labelSize.PixelW, a.labelSize.PixelH)
 
-	// For vertical orientation, rotate the preview so text is readable on screen
-	if a.orientation == imaging.Vertical {
+	// Show text labels landscape, the way they are read and the way the
+	// Designer shows them. Loaded images are previewed as they print.
+	if a.activeTab == "Text" || a.activeTab == "Cable" {
 		preview = imaging.RotatePreviewForDisplay(preview)
 	}
 
-	a.previewImg.Image = preview
+	a.showPreview(preview)
+}
+
+// showPreview displays dots (one pixel per printer dot, or nil to clear) as
+// a simulated print at actual size on the current monitor.
+func (a *App) showPreview(dots image.Image) {
+	a.previewMu.Lock()
+	defer a.previewMu.Unlock()
+	a.previewDots = dots
+	a.renderPreviewLocked()
+}
+
+func (a *App) renderPreviewLocked() {
+	scale := a.window.Canvas().Scale()
+	pxPerMM := screenPxPerMM()
+	if pxPerMM <= 0 {
+		pxPerMM = float64(scale) * 96 / 25.4 // Windows' nominal DPI
+	}
+	a.previewPxPerMM, a.previewScale = pxPerMM, scale
+
+	if a.previewDots == nil {
+		a.previewImg.Image = nil
+		a.previewImg.SetMinSize(fyne.NewSize(150, 60))
+		a.previewImg.Refresh()
+		return
+	}
+	// The label is as long as the print area in whichever direction it runs.
+	wMM, hMM := a.labelSize.Width, a.labelSize.Height
+	if b := a.previewDots.Bounds(); b.Dx() > b.Dy() {
+		wMM, hMM = hMM, wMM
+	}
+	img := imaging.SimulatePrint(a.previewDots, wMM, hMM, pxPerMM)
+	// Fyne draws one unit as Scale() physical pixels, so this is 1:1.
+	b := img.Bounds()
+	a.previewImg.Image = img
+	a.previewImg.SetMinSize(fyne.NewSize(float32(b.Dx())/scale, float32(b.Dy())/scale))
 	a.previewImg.Refresh()
 }
 
+// watchPreviewScreen re-renders the preview when the window moves to a
+// monitor with a different pixel density or scale, keeping it actual size.
+func (a *App) watchPreviewScreen() {
+	for range time.Tick(time.Second) {
+		pxPerMM, scale := screenPxPerMM(), a.window.Canvas().Scale()
+		a.previewMu.Lock()
+		if (pxPerMM > 0 && pxPerMM != a.previewPxPerMM) || scale != a.previewScale {
+			a.renderPreviewLocked()
+		}
+		a.previewMu.Unlock()
+	}
+}
+
+// textOrientation maps the Text tab's dropdown to an imaging.Orientation.
+// The dropdown names orientation as the label is read (landscape, like the
+// Designer canvas): "Horizontal" runs the text along the label's length.
+// imaging.Orientation is relative to the print head, which spans the label's
+// short side, so the two names are swapped.
+func textOrientation(s string) imaging.Orientation {
+	if s == "Vertical" {
+		return imaging.Horizontal
+	}
+	return imaging.Vertical
+}
+
 func (a *App) updateTextPreview() {
+	// Text tab widgets fire their callbacks while the UI is still being built
+	// (e.g. orientationSelect.SetSelected); only render when the tab is shown.
+	if a.activeTab != "Text" {
+		return
+	}
 	text := a.textEntry.Text
 	if text == "" {
+		a.sourceImg = nil
+		a.clearPreview()
 		return
 	}
 
 	opts := imaging.TextOptions{
-		FontSize:      a.fontSize,
+		FontSize:      0, // auto-fit
 		Orientation:   a.orientation,
 		Invert:        a.textInvert,
 		WordBreakOnly: a.wordBreakOnly,
