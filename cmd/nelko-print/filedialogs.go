@@ -24,14 +24,17 @@ func (a *App) openFile(title string, exts []string, read func(r io.Reader) error
 			if !ok {
 				return
 			}
-			f, err := os.Open(path)
-			if err == nil {
-				defer f.Close()
-				err = read(f)
-			}
-			if err != nil {
-				dialog.ShowError(err, a.window)
-			}
+			// read updates the UI, so it runs on the main thread.
+			fyne.Do(func() {
+				f, err := os.Open(path)
+				if err == nil {
+					defer f.Close()
+					err = read(f)
+				}
+				if err != nil {
+					dialog.ShowError(err, a.window)
+				}
+			})
 		}()
 		return
 	}
@@ -59,16 +62,19 @@ func (a *App) saveFile(title, defaultName string, exts []string, write func(w io
 			if !ok {
 				return
 			}
-			f, err := os.Create(path)
-			if err == nil {
-				err = write(f)
-				if cerr := f.Close(); err == nil {
-					err = cerr
+			// write reads the label from the UI, so it runs on the main thread.
+			fyne.Do(func() {
+				f, err := os.Create(path)
+				if err == nil {
+					err = write(f)
+					if cerr := f.Close(); err == nil {
+						err = cerr
+					}
 				}
-			}
-			if err != nil {
-				dialog.ShowError(err, a.window)
-			}
+				if err != nil {
+					dialog.ShowError(err, a.window)
+				}
+			})
 		}()
 		return
 	}

@@ -11,7 +11,7 @@ import (
 // caption is small, dimmed helper text (scale marks, tips). It is inset
 // like a Label's text so it lines up with the labels and controls above.
 func caption(text string, align fyne.TextAlign) fyne.CanvasObject {
-	t := canvas.NewText(text, theme.PlaceHolderColor())
+	t := canvas.NewText(text, theme.Color(theme.ColorNamePlaceHolder))
 	t.TextSize = theme.CaptionTextSize()
 	t.Alignment = align
 	return container.New(insetLayout{}, t)

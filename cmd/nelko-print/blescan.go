@@ -53,12 +53,17 @@ func newScanRing() *scanRing {
 	return r
 }
 
+// SetValue sets the progress and redraws. Like show and hide, it is meant
+// for the scan's goroutines and hands the redraw to the main thread.
 func (r *scanRing) SetValue(v float64) {
 	r.mu.Lock()
 	r.value = v
 	r.mu.Unlock()
-	r.raster.Refresh()
+	fyne.Do(r.raster.Refresh)
 }
+
+func (r *scanRing) show() { fyne.Do(r.raster.Show) }
+func (r *scanRing) hide() { fyne.Do(r.raster.Hide) }
 
 // draw renders a faint full circle (the track) and, on top, an arc that
 // starts at 12 o'clock and runs clockwise for the current progress.
@@ -75,8 +80,8 @@ func (r *scanRing) draw(w, h int) image.Image {
 	cx, cy := float64(w)/2, float64(h)/2
 	sweep := value * 2 * math.Pi
 
-	prog := toNRGBA(theme.PrimaryColor())
-	track := toNRGBA(theme.DisabledColor())
+	prog := toNRGBA(theme.Color(theme.ColorNamePrimary))
+	track := toNRGBA(theme.Color(theme.ColorNameDisabled))
 	track.A /= 3
 
 	for y := 0; y < h; y++ {
@@ -135,10 +140,11 @@ func scanProgressAt(elapsed time.Duration) float64 {
 
 // showScanProgress shows the ring around the search icon and animates it
 // while the scan runs. Call the returned function when the scan ends: the
-// ring then sweeps quickly to full before it disappears.
+// ring then sweeps quickly to full before it disappears. Call both from the
+// scan's goroutine: done blocks until the ring is gone.
 func (a *App) showScanProgress() (done func()) {
 	a.bleScanRing.SetValue(0)
-	a.bleScanRing.raster.Show()
+	a.bleScanRing.show()
 
 	stop := make(chan struct{})
 	finished := make(chan struct{})
@@ -172,6 +178,6 @@ func (a *App) showScanProgress() (done func()) {
 		}
 		a.bleScanRing.SetValue(1)
 		time.Sleep(ringFrame * 4)
-		a.bleScanRing.raster.Hide()
+		a.bleScanRing.hide()
 	}
 }

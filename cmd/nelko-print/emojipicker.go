@@ -44,7 +44,7 @@ func iconResource(r rune) fyne.Resource {
 	img := image.NewNRGBA(image.Rect(0, 0, px, px))
 	if face, err := fonts.Face(fonts.Regular, 34, 144); err == nil {
 		defer face.Close()
-		d := font.Drawer{Dst: img, Src: image.NewUniform(theme.ForegroundColor()), Face: face}
+		d := font.Drawer{Dst: img, Src: image.NewUniform(theme.Color(theme.ColorNameForeground)), Face: face}
 		b, adv := font.BoundString(face, string(r))
 		x := (fixed.I(px) - adv) / 2
 		y := (fixed.I(px)-(b.Max.Y-b.Min.Y))/2 - b.Min.Y

@@ -5,12 +5,19 @@ import (
 	"sync"
 	"time"
 
+	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/dialog"
 
 	"nelko-print/internal/ble"
 	"nelko-print/internal/printer"
 )
 
+// Threading: connecting, health checks and reconnects run in goroutines.
+// Widgets may only be touched on Fyne's main thread, so those goroutines
+// hand UI updates to fyne.Do (see onSession). fyne.Do runs them later, in
+// order, so each re-checks its session there: an update from an attempt the
+// user has since cancelled must not overwrite the newer state.
+//
 // Connection state, guarded by mu. Every connection attempt, disconnect and
 // lost link starts a new session (session++). An attempt only takes effect
 // if its session is still current when it finishes, so a slow connect that
@@ -109,7 +116,18 @@ func closeConnection(p *printer.Printer, link *printer.RFCOMMConnection) {
 	}
 }
 
-// resetConnectionUI shows the disconnected state.
+// onSession runs fn on the main thread if session id is still current by
+// then. Call it from goroutines only.
+func (a *App) onSession(id uint64, fn func()) {
+	fyne.Do(func() {
+		if a.sessionCurrent(id) {
+			fn()
+		}
+	})
+}
+
+// resetConnectionUI shows the disconnected state. Main thread only, like
+// showConnecting and showConnected.
 func (a *App) resetConnectionUI(status string) {
 	a.connectBtn.SetText("Connect")
 	a.connectBtn.Enable()
@@ -190,9 +208,7 @@ func (a *App) connectBluetooth() {
 	a.showConnecting(connClassic, fmt.Sprintf("Connecting to %s...", dev.Name))
 	go func() {
 		conn, err := printer.EstablishRFCOMM(dev.MAC, 1, func(status string) {
-			if a.sessionCurrent(id) {
-				a.statusLabel.SetText(status)
-			}
+			a.onSession(id, func() { a.statusLabel.SetText(status) })
 		})
 		var p *printer.Printer
 		if err == nil {
@@ -202,8 +218,10 @@ func (a *App) connectBluetooth() {
 		}
 		if err != nil {
 			if a.failSession(id) {
-				a.resetConnectionUI(fmt.Sprintf("Connection failed: %v", err))
-				dialog.ShowError(fmt.Errorf("failed to connect: %v", err), a.window)
+				a.onSession(id, func() {
+					a.resetConnectionUI(fmt.Sprintf("Connection failed: %v", err))
+					dialog.ShowError(fmt.Errorf("failed to connect: %v", err), a.window)
+				})
 			}
 			return
 		}
@@ -211,9 +229,11 @@ func (a *App) connectBluetooth() {
 			return // cancelled while connecting
 		}
 		a.fyneApp.Preferences().RemoveValue(prefLastBLE) // not a BLE connection
-		a.showConnected(connClassic, fmt.Sprintf("Connected to %s via %s", dev.Name, conn.DevicePath))
+		a.onSession(id, func() {
+			a.showConnected(connClassic, fmt.Sprintf("Connected to %s via %s", dev.Name, conn.DevicePath))
+			a.refreshPorts()
+		})
 		a.startHealthMonitor(id, connClassic, dev)
-		a.refreshPorts()
 	}()
 }
 
@@ -232,19 +252,23 @@ func (a *App) connectBLE() {
 }
 
 // connectBLEDevice connects to a BLE printer and remembers it for the next
-// app start. It blocks, so call it off the UI thread. showErrors=false is
+// app start. It blocks, so call it from a goroutine. showErrors=false is
 // for automatic (re)connects, which only report in the status bar. It
 // returns whether the printer is now connected.
 func (a *App) connectBLEDevice(device printer.BluetoothDevice, showErrors bool) bool {
 	id := a.beginSession()
-	a.showConnecting(connBLE, fmt.Sprintf("Connecting to %s over Bluetooth LE...", device.Name))
+	a.onSession(id, func() {
+		a.showConnecting(connBLE, fmt.Sprintf("Connecting to %s over Bluetooth LE...", device.Name))
+	})
 	p, err := ble.ConnectBLE(device.MAC, 20*time.Second)
 	if err != nil {
 		if a.failSession(id) {
-			a.resetConnectionUI(fmt.Sprintf("Connection failed: %v", err))
-			if showErrors {
-				dialog.ShowError(err, a.window)
-			}
+			a.onSession(id, func() {
+				a.resetConnectionUI(fmt.Sprintf("Connection failed: %v", err))
+				if showErrors {
+					dialog.ShowError(err, a.window)
+				}
+			})
 		}
 		return false
 	}
@@ -252,7 +276,9 @@ func (a *App) connectBLEDevice(device printer.BluetoothDevice, showErrors bool) 
 		return false // cancelled while connecting
 	}
 	a.fyneApp.Preferences().SetString(prefLastBLE, device.MAC)
-	a.showConnected(connBLE, fmt.Sprintf("Connected to %s (Bluetooth LE)", device.Name))
+	a.onSession(id, func() {
+		a.showConnected(connBLE, fmt.Sprintf("Connected to %s (Bluetooth LE)", device.Name))
+	})
 	a.startHealthMonitor(id, connBLE, device)
 	return true
 }
@@ -313,11 +339,9 @@ func (a *App) startHealthMonitor(id uint64, kind string, dev printer.BluetoothDe
 				lastBattery = time.Now()
 				if b, err := p.GetBattery(); err == nil {
 					misses = 0
-					if a.sessionCurrent(id) {
-						a.showBattery(b)
-					}
-				} else if misses++; misses >= 2 && a.sessionCurrent(id) {
-					a.batteryLabel.SetText("Battery: no reply")
+					a.onSession(id, func() { a.showBattery(b) })
+				} else if misses++; misses >= 2 {
+					a.onSession(id, func() { a.batteryLabel.SetText("Battery: no reply") })
 				}
 			}
 			time.Sleep(healthInterval)
@@ -325,24 +349,29 @@ func (a *App) startHealthMonitor(id uint64, kind string, dev printer.BluetoothDe
 	}()
 }
 
-// connectionLost handles a link that dropped without the user asking.
+// connectionLost handles a link that dropped without the user asking. The
+// health monitor's goroutine calls it.
 func (a *App) connectionLost(id uint64, kind string, dev printer.BluetoothDevice) {
 	if !a.sessionCurrent(id) {
 		return
 	}
 	p, link := a.endSession()
 	go closeConnection(p, link)
+	a.conn.mu.Lock()
+	watch := a.conn.session
+	a.conn.mu.Unlock()
 	if kind != connBLE {
-		a.resetConnectionUI("⚠ Printer disconnected (link lost or powered off)")
+		a.onSession(watch, func() {
+			a.resetConnectionUI("⚠ Printer disconnected (link lost or powered off)")
+		})
 		return
 	}
 	// Bluetooth LE: keep the printer remembered and reconnect when it is
 	// back (e.g. switched on again), until the user connects, disconnects
 	// or starts another attempt (which all change the session).
-	a.resetConnectionUI(fmt.Sprintf("⚠ %s disconnected; reconnecting when it is back…", dev.Name))
-	a.conn.mu.Lock()
-	watch := a.conn.session
-	a.conn.mu.Unlock()
+	a.onSession(watch, func() {
+		a.resetConnectionUI(fmt.Sprintf("⚠ %s disconnected; reconnecting when it is back…", dev.Name))
+	})
 	go func() {
 		for {
 			time.Sleep(reconnectEvery)
@@ -361,7 +390,9 @@ func (a *App) connectionLost(id uint64, kind string, dev printer.BluetoothDevice
 			if busy {
 				return
 			}
-			a.statusLabel.SetText(fmt.Sprintf("⚠ %s disconnected; reconnecting when it is back…", dev.Name))
+			a.onSession(watch, func() {
+				a.statusLabel.SetText(fmt.Sprintf("⚠ %s disconnected; reconnecting when it is back…", dev.Name))
+			})
 		}
 	}()
 }

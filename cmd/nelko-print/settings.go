@@ -5,6 +5,8 @@ import (
 	"sync"
 	"time"
 
+	"fyne.io/fyne/v2"
+
 	"nelko-print/internal/fonts"
 	"nelko-print/internal/label"
 	"nelko-print/internal/tspl"
@@ -99,7 +101,8 @@ func (a *App) settingsChanged() {
 	if a.saver.timer != nil {
 		a.saver.timer.Stop()
 	}
-	a.saver.timer = time.AfterFunc(settingsSaveDelay, a.saveSettings)
+	// The timer fires on its own goroutine; saving reads the widgets.
+	a.saver.timer = time.AfterFunc(settingsSaveDelay, func() { fyne.Do(a.saveSettings) })
 }
 
 // saveSettings stores the current settings and design now.

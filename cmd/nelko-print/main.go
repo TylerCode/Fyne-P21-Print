@@ -244,7 +244,7 @@ func (a *App) buildUI() fyne.CanvasObject {
 	a.btDeviceSelect = widget.NewSelect([]string{}, func(s string) {})
 	a.btDeviceSelect.PlaceHolder = "Printers paired over classic Bluetooth"
 	a.refreshBTBtn = widget.NewButtonWithIcon("", theme.ViewRefreshIcon(), func() {
-		a.refreshBluetoothDevices()
+		go a.refreshBluetoothDevices()
 	})
 
 	a.connectBtn = widget.NewButton("Connect", func() {
@@ -632,15 +632,24 @@ func (a *App) buildUI() fyne.CanvasObject {
 	)
 }
 
+// refreshBluetoothDevices lists paired devices into the classic Bluetooth
+// row. Listing can be slow, so call it from a goroutine; the UI is updated
+// on the main thread.
 func (a *App) refreshBluetoothDevices() {
-	a.statusLabel.SetText("Scanning for paired devices...")
+	fyne.Do(func() { a.statusLabel.SetText("Scanning for paired devices...") })
 
 	devices, err := printer.ListPairedBluetoothDevices()
-	if err != nil {
-		a.statusLabel.SetText(fmt.Sprintf("BT scan failed: %v", err))
-		return
-	}
+	fyne.Do(func() {
+		if err != nil {
+			a.statusLabel.SetText(fmt.Sprintf("BT scan failed: %v", err))
+			return
+		}
+		a.showBluetoothDevices(devices)
+	})
+}
 
+// showBluetoothDevices fills the classic Bluetooth row. Main thread only.
+func (a *App) showBluetoothDevices(devices []printer.BluetoothDevice) {
 	a.btDevices = devices
 
 	// Build display list
@@ -730,9 +739,20 @@ func (a *App) getSelectedBluetoothDevice() *printer.BluetoothDevice {
 // it was closed.
 const prefLastBLE = "lastBLEAddress"
 
+// showBLEScanState sets the BLE dropdown's placeholder and the status line
+// from the scan's goroutine.
+func (a *App) showBLEScanState(placeholder, status string) {
+	fyne.Do(func() {
+		a.bleDeviceSelect.PlaceHolder = placeholder
+		a.bleDeviceSelect.Refresh()
+		a.statusLabel.SetText(status)
+	})
+}
+
 // scanBLEDevices scans for BLE printers and fills the dropdown, preselecting
 // the remembered printer. With autoConnect (used on app start) it also
 // reconnects to that printer if it was found and nothing is connected yet.
+// It blocks, so call it from a goroutine.
 func (a *App) scanBLEDevices(autoConnect bool) {
 	// One scan at a time: the button, the dropdown and app start can all
 	// ask for one.
@@ -744,35 +764,30 @@ func (a *App) scanBLEDevices(autoConnect bool) {
 	// On macOS, wait until the Bluetooth permission prompt is answered:
 	// scanning earlier times out and the BLE library can't retry.
 	if err := ble.WaitForBLEPermission(func() {
-		a.bleDeviceSelect.PlaceHolder = "Bluetooth LE: checking access…"
-		a.bleDeviceSelect.Refresh()
-		a.statusLabel.SetText("Checking Bluetooth access… if macOS asks, allow it to find printers")
+		a.showBLEScanState("Bluetooth LE: checking access…",
+			"Checking Bluetooth access… if macOS asks, allow it to find printers")
 	}); err != nil {
-		a.bleDeviceSelect.PlaceHolder = "Bluetooth LE: access not allowed, tap to fix"
-		a.bleDeviceSelect.Refresh()
-		a.statusLabel.SetText(err.Error())
-		if !autoConnect { // a scan the user asked for: offer to ask again
-			a.showBLEDeniedDialog()
-		}
+		fyne.Do(func() {
+			a.bleDeviceSelect.PlaceHolder = "Bluetooth LE: access not allowed, tap to fix"
+			a.bleDeviceSelect.Refresh()
+			a.statusLabel.SetText(err.Error())
+			if !autoConnect { // a scan the user asked for: offer to ask again
+				a.showBLEDeniedDialog()
+			}
+		})
 		return
 	}
 
 	done := a.showScanProgress()
-	a.bleDeviceSelect.PlaceHolder = "Bluetooth LE: scanning…"
-	a.bleDeviceSelect.Refresh()
-	a.statusLabel.SetText("Scanning for Bluetooth LE printers...")
+	a.showBLEScanState("Bluetooth LE: scanning…", "Scanning for Bluetooth LE printers...")
 
 	devices, err := ble.ScanBLEDevices(bleScanDuration)
 	done()
 	if err != nil {
-		a.bleDeviceSelect.PlaceHolder = "Bluetooth LE: scan failed, tap to retry"
-		a.bleDeviceSelect.Refresh()
-		a.statusLabel.SetText(fmt.Sprintf("BLE scan failed: %v", err))
+		a.showBLEScanState("Bluetooth LE: scan failed, tap to retry", fmt.Sprintf("BLE scan failed: %v", err))
 		return
 	}
-	a.bleDeviceSelect.PlaceHolder = "Bluetooth LE: no printer found, tap to scan"
 
-	a.bleDevices = devices
 	options := make([]string, len(devices))
 	last := a.fyneApp.Preferences().String(prefLastBLE)
 	selected := -1
@@ -782,16 +797,20 @@ func (a *App) scanBLEDevices(autoConnect bool) {
 			selected = i
 		}
 	}
-	a.bleDeviceSelect.Options = options
-	a.bleDeviceSelect.ClearSelected()
-	if selected >= 0 {
-		a.bleDeviceSelect.SetSelected(options[selected])
-	} else if len(options) > 0 {
-		a.bleDeviceSelect.SetSelected(options[0])
-	}
-	a.bleDeviceSelect.Refresh()
-
-	a.statusLabel.SetText(fmt.Sprintf("Found %d Bluetooth LE printer(s)", len(devices)))
+	// Wait for the list to be in place: connecting reads it.
+	fyne.DoAndWait(func() {
+		a.bleDeviceSelect.PlaceHolder = "Bluetooth LE: no printer found, tap to scan"
+		a.bleDevices = devices
+		a.bleDeviceSelect.Options = options
+		a.bleDeviceSelect.ClearSelected()
+		if selected >= 0 {
+			a.bleDeviceSelect.SetSelected(options[selected])
+		} else if len(options) > 0 {
+			a.bleDeviceSelect.SetSelected(options[0])
+		}
+		a.bleDeviceSelect.Refresh()
+		a.statusLabel.SetText(fmt.Sprintf("Found %d Bluetooth LE printer(s)", len(devices)))
+	})
 
 	if autoConnect && selected >= 0 && a.currentPrinter() == nil {
 		a.connectBLEDevice(devices[selected], false)
@@ -813,7 +832,7 @@ func (a *App) showBLEDeniedDialog() {
 		}
 		go func() {
 			if err := ble.AskBLEPermissionAgain(); err != nil {
-				dialog.ShowError(err, a.window)
+				fyne.Do(func() { dialog.ShowError(err, a.window) })
 				return
 			}
 			a.scanBLEDevices(false) // waits for the answer, then scans
@@ -956,14 +975,17 @@ func (a *App) renderPreviewLocked() {
 
 // watchPreviewScreen re-renders the preview when the window moves to a
 // monitor with a different pixel density or scale, keeping it actual size.
+// It runs in its own goroutine and checks on the main thread.
 func (a *App) watchPreviewScreen() {
 	for range time.Tick(time.Second) {
-		pxPerMM, scale := screenPxPerMM(), a.window.Canvas().Scale()
-		a.previewMu.Lock()
-		if (pxPerMM > 0 && pxPerMM != a.previewPxPerMM) || scale != a.previewScale {
-			a.renderPreviewLocked()
-		}
-		a.previewMu.Unlock()
+		fyne.Do(func() {
+			pxPerMM, scale := screenPxPerMM(), a.window.Canvas().Scale()
+			a.previewMu.Lock()
+			if (pxPerMM > 0 && pxPerMM != a.previewPxPerMM) || scale != a.previewScale {
+				a.renderPreviewLocked()
+			}
+			a.previewMu.Unlock()
+		})
 	}
 }
 
@@ -1053,17 +1075,19 @@ func (a *App) print() {
 	go func() {
 		err := p.Print(job)
 
-		if err != nil {
-			a.statusLabel.SetText(fmt.Sprintf("Print error: %v", err))
-			dialog.ShowError(err, a.window)
-		} else {
-			a.statusLabel.SetText("Print complete!")
-			if historyErr == nil {
-				a.recordPrint(historyItem)
+		fyne.Do(func() {
+			if err != nil {
+				a.statusLabel.SetText(fmt.Sprintf("Print error: %v", err))
+				dialog.ShowError(err, a.window)
+			} else {
+				a.statusLabel.SetText("Print complete!")
+				if historyErr == nil {
+					a.recordPrint(historyItem)
+				}
 			}
-		}
-		if a.currentPrinter() != nil {
-			a.printBtn.Enable()
-		}
+			if a.currentPrinter() != nil {
+				a.printBtn.Enable()
+			}
+		})
 	}()
 }
