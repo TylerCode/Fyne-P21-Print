@@ -284,10 +284,17 @@ func (a *App) buildUI() fyne.CanvasObject {
 	})
 	sizeSelect.SetSelected(a.labelSize.Name)
 
+	// Density is the printer's TSPL DENSITY setting: how much heat the print
+	// head uses, i.e. how dark the print comes out.
+	densityLabel := widget.NewLabel(fmt.Sprintf("Density: %d", a.density))
+	densityHelp := widget.NewLabel("Print darkness, 0–15. Higher is darker; lower if thin lines bleed or the print looks smudged.")
+	densityHelp.Wrapping = fyne.TextWrapWord
+	densityHelp.TextStyle = fyne.TextStyle{Italic: true}
 	densitySlider := widget.NewSlider(0, 15)
 	densitySlider.Value = float64(a.density)
 	densitySlider.OnChanged = func(f float64) {
 		a.density = int(f)
+		densityLabel.SetText(fmt.Sprintf("Density: %d", a.density))
 	}
 
 	copiesEntry := widget.NewEntry()
@@ -424,8 +431,9 @@ func (a *App) buildUI() fyne.CanvasObject {
 		widget.NewSeparator(),
 		widget.NewLabel("Label Size"),
 		sizeSelect,
-		widget.NewLabel("Density"),
+		densityLabel,
 		densitySlider,
+		densityHelp,
 		widget.NewLabel("Copies"),
 		copiesEntry,
 		widget.NewSeparator(),
