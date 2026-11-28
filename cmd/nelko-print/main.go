@@ -409,7 +409,7 @@ func (a *App) buildUI() fyne.CanvasObject {
 		a.print()
 	})
 	a.printBtn.Importance = widget.HighImportance
-	a.printBtn.Disable()
+	a.updatePrintButton() // no printer yet: disabled, says so
 
 	// === IMAGE TAB ===
 	// Settings in the order all tabs use: content, orientation, then how it
@@ -815,9 +815,10 @@ func (a *App) showBLEScanState(placeholder, status string) {
 }
 
 // scanBLEDevices scans for BLE printers and fills the dropdown, preselecting
-// the remembered printer. With autoConnect (used on app start) it also
-// reconnects to that printer if it was found and nothing is connected yet.
-// It blocks, so call it from a goroutine.
+// the remembered printer. If nothing is connected yet it then connects by
+// itself: when exactly one printer was found, or (with autoConnect, used on
+// app start) when the remembered one was found. It blocks, so call it from
+// a goroutine.
 func (a *App) scanBLEDevices(autoConnect bool) {
 	// One scan at a time: the button, the dropdown and app start can all
 	// ask for one.
@@ -877,12 +878,28 @@ func (a *App) scanBLEDevices(autoConnect bool) {
 		a.statusLabel.SetText(fmt.Sprintf("Found %d Bluetooth LE printer(s)", len(devices)))
 	})
 
-	if autoConnect && selected >= 0 {
-		// Not if the user started a connection during the scan.
+	if target := autoConnectTarget(len(devices), selected, autoConnect); target >= 0 {
+		// Not if connected, or if the user started a connection during
+		// the scan.
 		if id, ok := a.beginIdleSession(); ok {
-			a.connectBLEDevice(id, devices[selected], false)
+			a.connectBLEDevice(id, devices[target], false)
 		}
 	}
+}
+
+// autoConnectTarget is the index of the printer to connect to by itself
+// after a scan that found n printers, the remembered one at remembered (-1
+// if not found), or -1 for none: the only printer found, else on app start
+// the remembered one. With several printers and none remembered the user
+// picks one.
+func autoConnectTarget(n, remembered int, appStart bool) int {
+	switch {
+	case n == 1:
+		return 0
+	case appStart && remembered >= 0:
+		return remembered
+	}
+	return -1
 }
 
 // showBLEDeniedDialog explains that Bluetooth access was declined and
@@ -1152,15 +1169,22 @@ func (a *App) updateTextPreview() {
 }
 
 // updatePrintButton enables Print while a printer is connected and no job
-// is being sent. Main thread only.
+// is being printed, and labels it accordingly. Main thread only.
 func (a *App) updatePrintButton() {
 	if a.printBtn == nil { // widget callbacks fire while buildUI runs
 		return
 	}
-	if a.currentPrinter() != nil && !a.printing {
-		a.printBtn.Enable()
-	} else {
+	// The label says why Print is off.
+	switch {
+	case a.printing:
+		a.printBtn.SetText("Printing…")
 		a.printBtn.Disable()
+	case a.currentPrinter() == nil:
+		a.printBtn.SetText("Print (please connect a printer)")
+		a.printBtn.Disable()
+	default:
+		a.printBtn.SetText("Print")
+		a.printBtn.Enable()
 	}
 }
 

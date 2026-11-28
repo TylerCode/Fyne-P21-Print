@@ -116,3 +116,22 @@ func TestReconnectStopsAfterCancel(t *testing.T) {
 		t.Fatal("reconnecting should go on after a failed attempt")
 	}
 }
+
+func TestAutoConnectTarget(t *testing.T) {
+	for _, tc := range []struct {
+		n, remembered int
+		appStart      bool
+		want          int
+	}{
+		{0, -1, true, -1},
+		{1, -1, true, 0},  // the only printer, even if not remembered
+		{1, -1, false, 0}, // also after a scan the user started
+		{2, 1, true, 1},   // the remembered one on app start
+		{2, 1, false, -1}, // the user scanned: let them pick
+		{2, -1, true, -1},
+	} {
+		if got := autoConnectTarget(tc.n, tc.remembered, tc.appStart); got != tc.want {
+			t.Errorf("autoConnectTarget(%d, %d, %v) = %d, want %d", tc.n, tc.remembered, tc.appStart, got, tc.want)
+		}
+	}
+}

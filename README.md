@@ -62,8 +62,9 @@ a few minutes.
    ```
 3. Open **Nelko P21 Print** from `~/Applications` (or Spotlight).
 4. Turn the printer on. In the **Bluetooth LE** row, click the search
-   button, pick your printer and click **Connect**. macOS asks once for
-   Bluetooth permission; click **Allow**. No pairing needed.
+   button, pick your printer and click **Connect**. If it's the only printer
+   found, the app connects by itself. macOS asks once for Bluetooth
+   permission; click **Allow**. No pairing needed.
 
 To update later, run `git pull && make install-macos` in the same folder.
 macOS asks for Bluetooth permission again after each rebuild, because each
