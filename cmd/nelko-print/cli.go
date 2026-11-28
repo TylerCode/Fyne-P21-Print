@@ -122,6 +122,10 @@ func runCLI(args []string, stdout, stderr io.Writer) int {
 	}
 
 	copies, density := o.copies, o.density
+	if density < -1 || density > 15 { // -1: not given
+		fmt.Fprintln(stderr, "error: --density must be from 0 to 15")
+		return 2
+	}
 	if copies <= 0 {
 		copies = prefs.settings.Copies
 	}
@@ -170,6 +174,9 @@ func (o cliOptions) render(lib library.Library, prefs appPrefs) (image.Image, ts
 	}
 	if sources > 1 {
 		return nil, size, errors.New("use only one of --template, --image and --design")
+	}
+	if o.text != "" && (o.image != "" || o.design != "") {
+		return nil, size, errors.New("--text works alone or with --template, not with --image or --design")
 	}
 	if sources == 0 && o.text == "" {
 		return nil, size, errors.New("nothing to print: give --text, --template, --image or --design (see --help)")

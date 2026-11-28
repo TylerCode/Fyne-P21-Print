@@ -12,7 +12,6 @@ import (
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
-	"nelko-print/internal/imaging"
 	"nelko-print/internal/label"
 	"nelko-print/internal/library"
 )
@@ -74,10 +73,7 @@ func (a *App) currentLibraryItem(name string) (library.Item, error) {
 		if a.loadedImg == nil {
 			return library.Item{}, fmt.Errorf("load an image first")
 		}
-		// Store at label resolution: it prints at 1 bit per dot anyway,
-		// and a photo would make the preferences file huge.
-		src := imaging.ResizeToFit(a.imageTabSource(), a.labelSize.PixelW, a.labelSize.PixelH)
-		il, err := library.NewImageLabel(src, a.threshold, a.invert)
+		il, err := library.NewImageLabel(a.loadedImg, a.labelSize, a.threshold, a.invert, a.autoRotate)
 		if err != nil {
 			return library.Item{}, err
 		}
@@ -118,7 +114,8 @@ func (a *App) openLibraryItem(it library.Item) error {
 		}
 		a.sizeSelect.SetSelected(it.Size(a.labelSize).Name)
 		a.loadedImg = img
-		a.applyImageSettings(it.Image.Threshold, it.Image.Invert)
+		// Older items stored the picture as printed: show it as stored.
+		a.applyImageSettings(it.Image.Threshold, it.Image.Invert, it.Image.Orientation == library.AutoRotate)
 		a.tabs.Select(a.tabItems["Image"]) // renders the loaded image
 		a.refreshActivePreview()
 	case library.KindCable:

@@ -126,6 +126,36 @@ func parseBattery(resp []byte) (Battery, error) {
 	return Battery{Level: hi*10 + lo, Charging: charging != 0}, nil
 }
 
+// ErrNoStatus means the printer did not answer the status query.
+var ErrNoStatus = errors.New("printer did not report its status")
+
+// StatusPrinting is the TSPL status bit for "printing in progress".
+const StatusPrinting = 0x20
+
+// Status asks for the printer's state with TSPL's real-time <ESC>!? query.
+// The reply is one byte of flags: 0 is ready, StatusPrinting while it
+// prints; other bits report problems (head or cover open, paper out, …).
+func (p *Printer) Status() (byte, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.port == nil {
+		return 0, ErrNotConnected
+	}
+	_ = p.port.ResetInputBuffer()
+	if err := p.writeAllLocked([]byte("\x1b!?")); err != nil {
+		return 0, fmt.Errorf("write failed: %w", err)
+	}
+	buf := make([]byte, 8)
+	n, err := p.port.Read(buf) // serial: 0 bytes after the read timeout
+	if errors.Is(err, ErrTimeout) || (err == nil && n == 0) {
+		return 0, ErrNoStatus
+	}
+	if err != nil {
+		return 0, fmt.Errorf("read failed: %w", err)
+	}
+	return buf[n-1], nil
+}
+
 // cancelPauseLocked sends the cancel-pause escape sequence. Caller must hold mu.
 func (p *Printer) cancelPauseLocked() error {
 	err := p.writeAllLocked([]byte("\x1b!o"))
@@ -158,7 +188,13 @@ func (p *Printer) Print(data []byte) error {
 // is a reliable liveness signal that (unlike a status read) does not require
 // the printer to answer queries it may not support.
 func (p *Printer) Alive() bool {
-	if a, ok := p.port.(interface{ Alive() bool }); ok {
+	p.mu.Lock()
+	port := p.port
+	p.mu.Unlock()
+	if port == nil {
+		return false // closed
+	}
+	if a, ok := port.(interface{ Alive() bool }); ok {
 		return a.Alive()
 	}
 	if p.portName == "" {

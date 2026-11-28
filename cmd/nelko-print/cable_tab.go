@@ -34,12 +34,10 @@ type cableTab struct {
 	mode       imaging.CableMode
 	diameterMM float64
 	invert     bool
-	// orientation is "Horizontal", "Vertical" or "" (auto-rotate), as in
+	// orientation is "Horizontal", "Vertical" or library.AutoRotate, as in
 	// library.CableLabel.
 	orientation string
 }
-
-const cableAutoRotate = "Auto-rotate"
 
 func (a *App) buildCableTab() fyne.CanvasObject {
 	c := &a.cable
@@ -98,14 +96,11 @@ func (a *App) buildCableTab() fyne.CanvasObject {
 
 	// Auto-rotate turns a flag's text across the tape when it fits larger
 	// there; Horizontal runs along the label, Vertical across the tape.
-	orientation := widget.NewSelect([]string{cableAutoRotate, "Horizontal", "Vertical"}, func(s string) {
+	orientation := widget.NewSelect([]string{library.AutoRotate, "Horizontal", "Vertical"}, func(s string) {
 		c.orientation = s
-		if s == cableAutoRotate {
-			c.orientation = ""
-		}
 		a.updateCablePreview()
 	})
-	orientation.SetSelected(cableAutoRotate)
+	orientation.SetSelected(library.AutoRotate)
 
 	invert := widget.NewCheck("Invert", func(b bool) {
 		c.invert = b
@@ -130,10 +125,10 @@ func (a *App) buildCableTab() fyne.CanvasObject {
 		} else {
 			mode.SetSelected("Wrap")
 		}
-		if l.Orientation == "" {
-			orientation.SetSelected(cableAutoRotate)
-		} else {
+		if l.Orientation == "Horizontal" || l.Orientation == "Vertical" {
 			orientation.SetSelected(l.Orientation)
+		} else {
+			orientation.SetSelected(library.AutoRotate) // also "" from older labels
 		}
 		invert.SetChecked(l.Invert)
 		c.entry.SetText(l.Text)
@@ -181,9 +176,7 @@ func (a *App) updateCablePreview() {
 	c.setInfo(info, false)
 	a.sourceImg = img
 	a.updatePreview()
-	if a.currentPrinter() != nil {
-		a.printBtn.Enable()
-	}
+	a.updatePrintButton()
 }
 
 // label is the Cable tab's current label and settings.

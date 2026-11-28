@@ -24,6 +24,7 @@ const (
 const (
 	wrapCopiesAround = 3   // text copies around one turn of the cable
 	minWrapPitchMM   = 3.0 // smallest repeat worth printing
+	minWrapFontPt    = 6.0 // text along a wrap label gets longer repeats below this
 	minFlagMM        = 6.0 // shortest useful flag half
 	flagSlackMM      = 0.5 // extra wrap length so the ends meet around the cable
 	foldTickDots     = 6
@@ -128,6 +129,22 @@ func RenderCableLabel(c CableLabel, width, height int) (image.Image, string, err
 		opts.Orientation = c.TextDir.orientation(func() Orientation {
 			return Horizontal // across the tape = along the cable
 		})
+		// Text along the label runs around the cable, so one repeat only
+		// gets a third of the circumference: on a thin cable that splits
+		// words between letters. Lengthen the repeat (fewer copies around)
+		// until whole words fit at a readable size.
+		if opts.Orientation == Vertical {
+			step := int(math.Round(0.5 * dotsPerMM))
+			for pitch < height {
+				whole, size := textFit(c.Text, width, pitch, opts)
+				if whole && size >= minWrapFontPt {
+					break
+				}
+				pitch = min(height, pitch+step)
+			}
+			pitchMM = float64(pitch) / dotsPerMM
+			n = max(1, height/pitch)
+		}
 		cell, err := RenderTextWithOptions(c.Text, width, pitch, opts)
 		if err != nil {
 			return nil, "", err

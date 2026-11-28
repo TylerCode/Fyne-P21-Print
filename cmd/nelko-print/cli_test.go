@@ -102,6 +102,9 @@ func TestCLIErrors(t *testing.T) {
 		{[]string{"--copies", "2"}, 1, "nothing to print"},
 		{[]string{"--text", "x", "--size", "99x99", "--output", "x.png"}, 1, "unknown label size"},
 		{[]string{"--text", "x", "--font", "Comic", "--output", "x.png"}, 1, "unknown font"},
+		{[]string{"--image", "a.png", "--text", "x", "--output", "x.png"}, 1, "--text works alone"},
+		{[]string{"--design", "a.nlbl", "--text", "x", "--output", "x.png"}, 1, "--text works alone"},
+		{[]string{"--text", "x", "--density", "16"}, 2, "--density must be from 0 to 15"},
 		{[]string{"Hello"}, 2, "unexpected argument"},
 		{[]string{"--bogus"}, 2, "flag provided but not defined"},
 	} {

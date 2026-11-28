@@ -53,7 +53,7 @@ fi
 echo
 echo "Building nelko-print..."
 go mod tidy
-go build -o nelko-print ./cmd/nelko-print
+go build -tags no_emoji -o nelko-print ./cmd/nelko-print
 
 echo
 echo "=== Setup Complete! ==="

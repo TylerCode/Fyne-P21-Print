@@ -77,3 +77,42 @@ func TestEndSessionReturnsConnectionToClose(t *testing.T) {
 		t.Fatal("endSession should clear the state and hand back the printer")
 	}
 }
+
+// The reconnect on app start must not cancel a connection the user began.
+func TestIdleSessionOnlyWhenIdle(t *testing.T) {
+	a := &App{}
+	user := a.beginSession()
+	if _, ok := a.beginIdleSession(); ok {
+		t.Fatal("automatic connect started while the user was connecting")
+	}
+	if !a.sessionCurrent(user) {
+		t.Fatal("the user's attempt was superseded")
+	}
+	a.failSession(user)
+	if _, ok := a.beginIdleSession(); !ok {
+		t.Fatal("automatic connect should start when idle")
+	}
+}
+
+// Cancel during an automatic reconnect attempt stops the reconnecting.
+func TestReconnectStopsAfterCancel(t *testing.T) {
+	a := &App{}
+	a.endSession() // link lost
+	watch := a.conn.session
+	id, ok := a.continueSession(watch)
+	if !ok {
+		t.Fatal("first reconnect attempt should start")
+	}
+	a.endSession() // user pressed Cancel while it ran
+	a.failSession(id)
+	if _, ok := a.continueSession(id); ok {
+		t.Fatal("reconnecting went on after Cancel")
+	}
+	// Without Cancel, a failed attempt leads to the next one.
+	a2 := &App{}
+	id2, _ := a2.continueSession(a2.conn.session)
+	a2.failSession(id2)
+	if _, ok := a2.continueSession(id2); !ok {
+		t.Fatal("reconnecting should go on after a failed attempt")
+	}
+}

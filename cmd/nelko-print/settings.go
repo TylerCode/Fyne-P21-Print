@@ -39,6 +39,9 @@ type savedSettings struct {
 	TextInvert    bool    `json:"textInvert"`
 	WordBreakOnly bool    `json:"wordBreakOnly"`
 	TextAlign     string  `json:"textAlign,omitempty"`
+	// TextPaddingMM is the Text tab's side padding; nil in settings saved
+	// before it moved here from its own preference.
+	TextPaddingMM *float64 `json:"textPaddingMM,omitempty"`
 	// Cable is the Cable tab, remembered like the Text tab.
 	Cable *library.CableLabel `json:"cable,omitempty"`
 }
@@ -56,6 +59,7 @@ type settingsSaver struct {
 // missing values keep the defaults already in a.
 func (a *App) loadSettings() {
 	prefs := a.fyneApp.Preferences()
+	a.textPaddingMM = prefs.FloatWithFallback(prefTextPadding, a.textPaddingMM)
 	var s savedSettings
 	if err := json.Unmarshal([]byte(prefs.String(prefSettings)), &s); err == nil {
 		for _, size := range tspl.AllSizes {
@@ -89,6 +93,9 @@ func (a *App) loadSettings() {
 		a.wordBreakOnly = s.WordBreakOnly
 		if s.TextAlign == label.AlignLeft || s.TextAlign == label.AlignRight {
 			a.textAlign = s.TextAlign
+		}
+		if p := s.TextPaddingMM; p != nil && *p >= 0 && *p <= 10 {
+			a.textPaddingMM = *p
 		}
 		a.savedCable = s.Cable
 	}
@@ -135,6 +142,7 @@ func (a *App) saveSettings() {
 		TextInvert:    a.textInvert,
 		WordBreakOnly: a.wordBreakOnly,
 		TextAlign:     a.textAlign,
+		TextPaddingMM: &a.textPaddingMM,
 	}
 	if a.textEntry != nil {
 		s.Text = a.textEntry.Text
@@ -146,6 +154,7 @@ func (a *App) saveSettings() {
 	prefs := a.fyneApp.Preferences()
 	if b, err := json.Marshal(s); err == nil {
 		prefs.SetString(prefSettings, string(b))
+		prefs.RemoveValue(prefTextPadding) // now in settings.v1
 	}
 	if a.designDoc != nil {
 		if b, err := label.MarshalDocument(a.designDoc); err == nil {

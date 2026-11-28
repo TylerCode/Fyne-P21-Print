@@ -8,4 +8,4 @@ cd "$(dirname "$0")/.."
 "$(go env GOPATH)/bin/go-winres" simply --arch amd64 --icon winres/icon.png \
 	--manifest none --product-name "Nelko P21 Print" --file-description "Nelko P21 Print" \
 	--out cmd/nelko-print/rsrc
-CGO_ENABLED=1 go build -ldflags "-H=windowsgui" -o nelko-print.exe ./cmd/nelko-print
+CGO_ENABLED=1 go build -tags no_emoji -ldflags "-H=windowsgui" -o nelko-print.exe ./cmd/nelko-print

@@ -15,6 +15,7 @@ import (
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
+	xdraw "golang.org/x/image/draw"
 
 	"nelko-print/internal/fonts"
 	"nelko-print/internal/imaging"
@@ -95,9 +96,7 @@ func (a *App) renderDesignPreview() {
 	// Rotate the portrait preview back to landscape to match the editor.
 	prev = imaging.RotatePreviewForDisplay(prev)
 	a.showPreview(prev)
-	if a.currentPrinter() != nil {
-		a.printBtn.Enable()
-	}
+	a.updatePrintButton()
 }
 
 // rebuildDesigner is the canvas onChange callback: a structural or selection
@@ -113,10 +112,37 @@ func (a *App) designerLoadImage() {
 		if err != nil {
 			return err
 		}
-		a.designCanvas.Add(label.NewImage(img))
+		a.designCanvas.Add(newDesignerImage(img, a.labelSize))
 		a.refreshDesignerProps()
 		return nil
 	})
+}
+
+// maxDesignerImagePx caps the longer side of an image kept in a design: a
+// little more than the longest label (532 dots), as it prints at one dot
+// per pixel. A full-size photo made the remembered design many megabytes,
+// re-encoded on every change.
+const maxDesignerImagePx = 600
+
+// newDesignerImage makes an image element that fits the label, keeping the
+// image's shape. Its box used to be the image's own pixel size, so a photo
+// was many times larger than the label, with its resize handle off-canvas.
+func newDesignerImage(img image.Image, size tspl.LabelSize) *label.ImageElement {
+	b := img.Bounds()
+	if long := max(b.Dx(), b.Dy()); long > maxDesignerImagePx {
+		s := float64(maxDesignerImagePx) / float64(long)
+		dst := image.NewRGBA(image.Rect(0, 0, max(1, int(float64(b.Dx())*s+0.5)), max(1, int(float64(b.Dy())*s+0.5))))
+		xdraw.CatmullRom.Scale(dst, dst.Bounds(), img, b, xdraw.Src, nil)
+		img = dst
+	}
+	el := label.NewImage(img)
+	// The canvas is landscape: PixelH wide, PixelW high.
+	w, h := float64(img.Bounds().Dx()), float64(img.Bounds().Dy())
+	s := math.Min(float64(size.PixelH)/w, float64(size.PixelW)/h)
+	r := el.Bounds()
+	r.W, r.H = math.Max(8, math.Round(w*s)), math.Max(8, math.Round(h*s))
+	el.SetBounds(r)
+	return el
 }
 
 func (a *App) designerSave() {

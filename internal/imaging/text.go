@@ -148,15 +148,7 @@ func textArea(width, height int, opts TextOptions) (renderW, renderH, pad int) {
 func AutoOrientation(text string, width, height int, opts TextOptions) Orientation {
 	try := func(o Orientation) (wholeWords bool, size float64) {
 		opts.Orientation = o
-		renderW, renderH, pad := textArea(width, height, opts)
-		textW := renderW - 2*pad
-		size = opts.FontSize
-		if size <= 0 {
-			size = FitFontSize(opts.FontName, text, textW, renderH, opts.WordBreakOnly)
-		}
-		b := layoutText(opts.FontName, text, textW, size, opts.WordBreakOnly)
-		defer b.face.Close()
-		return b.fits(text, textW, renderH, true), size
+		return textFit(text, width, height, opts)
 	}
 	alongOK, along := try(Vertical)
 	acrossOK, across := try(Horizontal)
@@ -164,6 +156,21 @@ func AutoOrientation(text string, width, height int, opts TextOptions) Orientati
 		return Horizontal
 	}
 	return Vertical
+}
+
+// textFit reports whether text keeps whole words (no word split between
+// letters) in a width x height label buffer with opts, and the font size it
+// gets (fitted, or opts.FontSize if set).
+func textFit(text string, width, height int, opts TextOptions) (wholeWords bool, size float64) {
+	renderW, renderH, pad := textArea(width, height, opts)
+	textW := renderW - 2*pad
+	size = opts.FontSize
+	if size <= 0 {
+		size = FitFontSize(opts.FontName, text, textW, renderH, opts.WordBreakOnly)
+	}
+	b := layoutText(opts.FontName, text, textW, size, opts.WordBreakOnly)
+	defer b.face.Close()
+	return b.fits(text, textW, renderH, true), size
 }
 
 // textBlock is wrapped text at one font size, measured in pixels.

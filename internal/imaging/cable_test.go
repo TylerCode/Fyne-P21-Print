@@ -1,6 +1,8 @@
 package imaging
 
 import (
+	"fmt"
+	"math"
 	"strings"
 	"testing"
 )
@@ -69,5 +71,26 @@ func TestCableTextDirection(t *testing.T) {
 	}
 	if strings.Contains(info, "across") {
 		t.Errorf("info %q mentions across, but along was chosen", info)
+	}
+}
+
+// Text along a wrap label on a thin cable used to get a third of the
+// circumference per copy, which split words between letters.
+func TestCableWrapAlongKeepsWholeWords(t *testing.T) {
+	_, info, err := RenderCableLabel(CableLabel{Text: "Kitchen light", Mode: CableWrap,
+		DiameterMM: 3, LabelLenMM: 40, TextDir: CableTextAlong}, 96, 284)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pitchMM float64
+	if i := strings.Index(info, "text every "); i < 0 {
+		t.Fatalf("no repeat in %q", info)
+	} else if _, err := fmt.Sscanf(info[i:], "text every %f mm", &pitchMM); err != nil {
+		t.Fatalf("%q: %v", info, err)
+	}
+	pitch := int(math.Round(pitchMM * dotsPerMM))
+	whole, size := textFit("Kitchen light", 96, pitch, TextOptions{Orientation: Vertical, WordBreakOnly: true})
+	if !whole || size < minWrapFontPt {
+		t.Errorf("repeat of %.1f mm: whole words %v at %.1f pt", pitchMM, whole, size)
 	}
 }

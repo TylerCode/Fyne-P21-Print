@@ -37,6 +37,10 @@ type ImageLabel struct {
 	PNG       []byte `json:"png"`
 	Threshold uint8  `json:"threshold"`
 	Invert    bool   `json:"invert"`
+	// Orientation is AutoRotate to turn the picture to fit the label when
+	// printed, or "" to print it as stored (labels saved before this field
+	// stored the picture already turned).
+	Orientation string `json:"orientation,omitempty"`
 }
 
 // CableLabel is a Cable tab label.
@@ -46,7 +50,7 @@ type CableLabel struct {
 	DiameterMM float64 `json:"diameterMM"`
 	Invert     bool    `json:"invert"`
 	// Orientation is "Horizontal" (along the label), "Vertical" (across
-	// the tape) or "" to rotate automatically.
+	// the tape) or AutoRotate; "" (labels saved before) also auto-rotates.
 	Orientation string `json:"orientation,omitempty"`
 }
 
@@ -253,6 +257,9 @@ func (it Item) Render(size tspl.LabelSize, text string) (image.Image, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%q: %w", it.Name, err)
 		}
+		if it.Image.Orientation == AutoRotate {
+			src = imaging.RotateToFit(src, size.PixelW, size.PixelH)
+		}
 		// Apply the item's own threshold and invert, so the result prints
 		// the same with any settings.
 		mono := imaging.ToMonochrome(src, size.PixelW, size.PixelH, it.Image.Threshold, it.Image.Invert)
@@ -288,13 +295,26 @@ func (c CableLabel) Options(size tspl.LabelSize) imaging.CableLabel {
 		Invert: c.Invert, TextDir: dir}
 }
 
-// NewImageLabel stores img (already fitted to the label) for an image item.
-func NewImageLabel(img image.Image, threshold uint8, invert bool) (*ImageLabel, error) {
+// NewImageLabel stores img for an image item of size. With autoRotate the
+// picture is stored as loaded and turned to fit when printed (see Render);
+// either way it is stored at label resolution, as it prints at 1 bit per
+// dot and a photo would make the preferences file huge.
+func NewImageLabel(img image.Image, size tspl.LabelSize, threshold uint8, invert, autoRotate bool) (*ImageLabel, error) {
+	w, h := size.PixelW, size.PixelH
+	orientation := ""
+	if autoRotate {
+		orientation = AutoRotate
+		// Fit it so that it fills the label once turned (as RotateToFit
+		// decides from the shapes).
+		if b := img.Bounds(); b.Dx() != b.Dy() && (b.Dx() > b.Dy()) != (w > h) {
+			w, h = h, w
+		}
+	}
 	var buf bytes.Buffer
-	if err := png.Encode(&buf, img); err != nil {
+	if err := png.Encode(&buf, imaging.ResizeToFit(img, w, h)); err != nil {
 		return nil, err
 	}
-	return &ImageLabel{PNG: buf.Bytes(), Threshold: threshold, Invert: invert}, nil
+	return &ImageLabel{PNG: buf.Bytes(), Threshold: threshold, Invert: invert, Orientation: orientation}, nil
 }
 
 // Title is a short description of the label's content, e.g. its text.

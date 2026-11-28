@@ -68,6 +68,34 @@ func (a *App) beginSession() uint64 {
 	return a.conn.session
 }
 
+// beginIdleSession starts an automatic connection attempt (the reconnect on
+// app start), but only while nothing is connected or connecting: it must
+// not cancel a connection the user started meanwhile.
+func (a *App) beginIdleSession() (uint64, bool) {
+	a.conn.mu.Lock()
+	defer a.conn.mu.Unlock()
+	if a.conn.printer != nil || a.conn.connecting {
+		return 0, false
+	}
+	a.conn.session++
+	a.conn.connecting = true
+	return a.conn.session, true
+}
+
+// continueSession starts the next automatic reconnect attempt after session
+// prev, unless the user acted since: connecting, disconnecting or pressing
+// Cancel all change the session.
+func (a *App) continueSession(prev uint64) (uint64, bool) {
+	a.conn.mu.Lock()
+	defer a.conn.mu.Unlock()
+	if a.conn.session != prev || a.conn.printer != nil || a.conn.connecting {
+		return 0, false
+	}
+	a.conn.session++
+	a.conn.connecting = true
+	return a.conn.session, true
+}
+
 // completeSession installs a finished connection if its session is still
 // current; otherwise it closes it and returns false.
 func (a *App) completeSession(id uint64, p *printer.Printer, link *printer.RFCOMMConnection) bool {
@@ -137,9 +165,12 @@ func (a *App) resetConnectionUI(status string) {
 	a.bleConnectBtn.Enable()
 	a.bleScanBtn.Enable()
 	a.bleDeviceSelect.Enable()
+	a.manualConnectBtn.SetText("Connect")
+	a.manualConnectBtn.Enable()
+	a.portSelect.Enable()
 	a.statusLabel.SetText(status)
 	a.batteryLabel.SetText("")
-	a.printBtn.Disable()
+	a.updatePrintButton()
 }
 
 // showConnecting puts the row being connected into its connecting state:
@@ -151,6 +182,8 @@ func (a *App) showConnecting(kind, status string) {
 	a.bleConnectBtn.Disable()
 	a.bleScanBtn.Disable()
 	a.bleDeviceSelect.Disable()
+	a.manualConnectBtn.Disable()
+	a.portSelect.Disable()
 	switch kind {
 	case connBLE:
 		a.bleConnectBtn.SetText("Cancel")
@@ -158,6 +191,9 @@ func (a *App) showConnecting(kind, status string) {
 	case connClassic:
 		a.connectBtn.SetText("Cancel")
 		a.connectBtn.Enable()
+	case connPort:
+		a.manualConnectBtn.SetText("Cancel")
+		a.manualConnectBtn.Enable()
 	}
 	a.statusLabel.SetText(status)
 }
@@ -165,14 +201,15 @@ func (a *App) showConnecting(kind, status string) {
 // showConnected puts the UI into the connected state for kind.
 func (a *App) showConnected(kind, status string) {
 	a.showConnecting(kind, status) // disables the other rows
-	switch kind {
+	switch kind {                  // showConnecting enabled this row's button
 	case connBLE:
 		a.bleConnectBtn.SetText("Disconnect")
-	default:
+	case connClassic:
 		a.connectBtn.SetText("Disconnect")
-		a.connectBtn.Enable()
+	case connPort:
+		a.manualConnectBtn.SetText("Disconnect")
 	}
-	a.printBtn.Enable() // print() guards against an empty label
+	a.updatePrintButton() // print() guards against an empty label
 }
 
 // disconnect is the user pressing Disconnect or Cancel: drop the connection
@@ -248,15 +285,18 @@ func (a *App) connectBLE() {
 		dialog.ShowError(fmt.Errorf("no Bluetooth LE printer selected - click scan first"), a.window)
 		return
 	}
-	go a.connectBLEDevice(a.bleDevices[idx], true)
+	dev := a.bleDevices[idx]
+	id := a.beginSession()
+	go a.connectBLEDevice(id, dev, true)
 }
 
-// connectBLEDevice connects to a BLE printer and remembers it for the next
-// app start. It blocks, so call it from a goroutine. showErrors=false is
-// for automatic (re)connects, which only report in the status bar. It
-// returns whether the printer is now connected.
-func (a *App) connectBLEDevice(device printer.BluetoothDevice, showErrors bool) bool {
-	id := a.beginSession()
+// connectBLEDevice connects to a BLE printer in session id (from
+// beginSession or, for automatic connects, beginIdleSession or
+// continueSession) and remembers it for the next app start. It blocks, so
+// call it from a goroutine. showErrors=false is for automatic (re)connects,
+// which only report in the status bar. It returns whether the printer is
+// now connected.
+func (a *App) connectBLEDevice(id uint64, device printer.BluetoothDevice, showErrors bool) bool {
 	a.onSession(id, func() {
 		a.showConnecting(connBLE, fmt.Sprintf("Connecting to %s over Bluetooth LE…", device.Name))
 	})
@@ -314,6 +354,12 @@ const (
 	healthInterval  = 5 * time.Second
 	batteryInterval = time.Minute
 	reconnectEvery  = 10 * time.Second
+	// reconnectScan is how long each reconnect round looks for the printer
+	// before connecting: connecting to one that is off only times out.
+	reconnectScan = 4 * time.Second
+	// lostAfterMisses unanswered battery queries in a row (asked at every
+	// check once one is missed) count as a lost link.
+	lostAfterMisses = 3
 )
 
 // startHealthMonitor watches the connection of session id. When the link
@@ -334,13 +380,18 @@ func (a *App) startHealthMonitor(id uint64, kind string, dev printer.BluetoothDe
 			}
 			// The battery query doubles as a liveness check where Alive()
 			// can't tell (Windows COM ports stay open when the printer
-			// powers off).
-			if time.Since(lastBattery) >= batteryInterval {
+			// powers off). After a missed reply it asks at every check.
+			// Not while printing: the printer may not answer then.
+			printing := time.Now().UnixNano() < a.batteryQuietUntil.Load()
+			if !printing && (misses > 0 || time.Since(lastBattery) >= batteryInterval) {
 				lastBattery = time.Now()
 				if b, err := p.GetBattery(); err == nil {
 					misses = 0
 					a.onSession(id, func() { a.showBattery(b) })
-				} else if misses++; misses >= 2 {
+				} else if misses++; misses >= lostAfterMisses {
+					a.connectionLost(id, kind, dev)
+					return
+				} else if misses == 2 {
 					a.onSession(id, func() { a.batteryLabel.SetText("Battery: no reply") })
 				}
 			}
@@ -375,21 +426,23 @@ func (a *App) connectionLost(id uint64, kind string, dev printer.BluetoothDevice
 	go func() {
 		for {
 			time.Sleep(reconnectEvery)
-			if !a.sessionCurrent(watch) || a.currentPrinter() != nil {
+			if !a.sessionCurrent(watch) {
+				return // the user connected or started another attempt
+			}
+			// Connect only once it advertises again (switched on, in range).
+			if seen, err := ble.SeeBLEDevice(dev.MAC, reconnectScan); err != nil || !seen {
+				continue
+			}
+			id, ok := a.continueSession(watch)
+			if !ok {
+				return // the user connected, disconnected or cancelled
+			}
+			if a.connectBLEDevice(id, dev, false) {
 				return
 			}
-			if a.connectBLEDevice(dev, false) {
-				return
-			}
-			// connectBLEDevice started (and failed) its own session; keep
-			// watching from there, unless the user acted meanwhile.
-			a.conn.mu.Lock()
-			watch = a.conn.session
-			busy := a.conn.connecting || a.conn.printer != nil
-			a.conn.mu.Unlock()
-			if busy {
-				return
-			}
+			// A failed attempt leaves its session current; Cancel while
+			// it ran changed the session, which stops the next round.
+			watch = id
 			a.onSession(watch, func() {
 				a.statusLabel.SetText(fmt.Sprintf("⚠ %s disconnected; reconnecting when it is back…", dev.Name))
 			})

@@ -35,7 +35,7 @@ import (
 var appIcon []byte
 
 const (
-	AppVersion = "1.3.0"
+	AppVersion = "2.0.0"
 	AppName    = "Nelko P21 Print"
 )
 
@@ -72,13 +72,18 @@ type App struct {
 	invert    bool
 
 	// Widgets that need updating
-	statusLabel    *widget.Label
-	batteryLabel   *widget.Label
-	connectBtn     *widget.Button
-	printBtn       *widget.Button
-	btDeviceSelect *widget.Select
-	portSelect     *widget.Select
-	refreshBTBtn   *widget.Button
+	statusLabel  *widget.Label
+	batteryLabel *widget.Label
+	connectBtn   *widget.Button
+	printBtn     *widget.Button
+	printing     bool // a job is being sent or printed; main thread only
+	// batteryQuietUntil (UnixNano) holds off battery queries while a job is
+	// sent and while the printer is still printing it (health monitor).
+	batteryQuietUntil atomic.Int64
+	btDeviceSelect    *widget.Select
+	portSelect        *widget.Select
+	manualConnectBtn  *widget.Button
+	refreshBTBtn      *widget.Button
 
 	// Bluetooth devices cache
 	btDevices []printer.BluetoothDevice
@@ -93,7 +98,6 @@ type App struct {
 
 	// Text mode
 	textEntry     *widget.Entry
-	orientation   imaging.Orientation
 	fontSize      float64 // points, used when fitText is off
 	fitText       bool    // pick the largest size that fits the label
 	textPaddingMM float64 // clear space at the label's sides, in mm
@@ -109,7 +113,7 @@ type App struct {
 	// Print history (history.go), set up with the Text tab widgets.
 	currentTextEntry   func() textHistoryEntry
 	applyTextEntry     func(textHistoryEntry)
-	applyImageSettings func(threshold uint8, invert bool)
+	applyImageSettings func(threshold uint8, invert, autoRotate bool)
 	textInvert         bool
 	wordBreakOnly      bool
 
@@ -149,9 +153,9 @@ func main() {
 		threshold:           128,
 		copies:              1,
 		invert:              false,
-		orientation:         imaging.Vertical, // "Horizontal" in the UI, see textOrientation
 		fontSize:            24,
 		textFont:            fonts.Regular,
+		textPaddingMM:       defaultTextPaddingMM,
 		textOrientationName: "Horizontal",
 		fitText:             true,
 		textInvert:          false,
@@ -202,7 +206,7 @@ func (a *App) showAboutDialog() {
 
 // Text tab side padding, remembered between launches.
 const (
-	prefTextPadding      = "textPaddingMM"
+	prefTextPadding      = "textPaddingMM" // before settings.v1 held it; read once
 	defaultTextPaddingMM = 1.0
 )
 
@@ -309,7 +313,7 @@ func (a *App) buildUI() fyne.CanvasObject {
 	a.portSelect = widget.NewSelect([]string{}, func(s string) {})
 	a.refreshPorts()
 
-	manualConnectBtn := widget.NewButton("Connect", func() {
+	a.manualConnectBtn = widget.NewButton("Connect", func() {
 		a.connectManualPort()
 	})
 
@@ -319,7 +323,7 @@ func (a *App) buildUI() fyne.CanvasObject {
 
 	manualRow := container.NewBorder(
 		nil, nil, nil,
-		container.NewHBox(manualRefreshBtn, manualConnectBtn),
+		container.NewHBox(manualRefreshBtn, a.manualConnectBtn),
 		a.portSelect,
 	)
 
@@ -439,7 +443,12 @@ func (a *App) buildUI() fyne.CanvasObject {
 		a.updatePreview()
 	})
 	invertCheck.SetChecked(a.invert)
-	a.applyImageSettings = func(threshold uint8, invert bool) {
+	a.applyImageSettings = func(threshold uint8, invert, autoRotate bool) {
+		if autoRotate {
+			imageOrientation.SetSelected(library.AutoRotate)
+		} else {
+			imageOrientation.SetSelected(imageOriginal)
+		}
 		thresholdSlider.SetValue(float64(threshold))
 		invertCheck.SetChecked(invert)
 	}
@@ -466,7 +475,6 @@ func (a *App) buildUI() fyne.CanvasObject {
 	// Auto-rotate takes whichever direction fits the text larger, e.g. a
 	// few short lines across a long label.
 	orientationSelect := widget.NewSelect([]string{library.AutoRotate, "Horizontal", "Vertical"}, func(s string) {
-		a.orientation = textOrientation(s)
 		a.textOrientationName = s
 		a.settingsChanged()
 		a.updateTextPreview()
@@ -525,14 +533,13 @@ func (a *App) buildUI() fyne.CanvasObject {
 	}
 
 	// Side padding keeps the text clear of the label's ends (in reading
-	// direction). Remembered between launches.
-	a.textPaddingMM = a.fyneApp.Preferences().FloatWithFallback(prefTextPadding, defaultTextPaddingMM)
+	// direction).
 	paddingSlider := widget.NewSlider(0, 10)
 	paddingSlider.Step = 0.5
 	paddingSlider.Value = a.textPaddingMM
 	paddingSlider.OnChanged = func(v float64) {
 		a.textPaddingMM = v
-		a.fyneApp.Preferences().SetFloat(prefTextPadding, v)
+		a.settingsChanged()
 		a.updateTextPreview()
 	}
 
@@ -857,8 +864,11 @@ func (a *App) scanBLEDevices(autoConnect bool) {
 		a.statusLabel.SetText(fmt.Sprintf("Found %d Bluetooth LE printer(s)", len(devices)))
 	})
 
-	if autoConnect && selected >= 0 && a.currentPrinter() == nil {
-		a.connectBLEDevice(devices[selected], false)
+	if autoConnect && selected >= 0 {
+		// Not if the user started a connection during the scan.
+		if id, ok := a.beginIdleSession(); ok {
+			a.connectBLEDevice(id, devices[selected], false)
+		}
 	}
 }
 
@@ -914,9 +924,7 @@ func (a *App) loadImage() {
 		a.loadedImg = img
 		a.sourceImg = a.imageTabSource()
 		a.updatePreview()
-		if a.currentPrinter() != nil {
-			a.printBtn.Enable()
-		}
+		a.updatePrintButton()
 		return nil
 	})
 }
@@ -1098,15 +1106,6 @@ func (a *App) watchPreviewScreen() {
 // textOrientation maps the Text tab's dropdown to an imaging.Orientation.
 // The dropdown names orientation as the label is read (landscape, like the
 // Designer canvas): "Horizontal" runs the text along the label's length.
-// imaging.Orientation is relative to the print head, which spans the label's
-// short side, so the two names are swapped.
-func textOrientation(s string) imaging.Orientation {
-	if s == "Vertical" {
-		return imaging.Horizontal
-	}
-	return imaging.Vertical
-}
-
 func (a *App) updateTextPreview() {
 	// Text tab widgets fire their callbacks while the UI is still being built
 	// (e.g. orientationSelect.SetSelected); only render when the tab is shown.
@@ -1120,35 +1119,77 @@ func (a *App) updateTextPreview() {
 		return
 	}
 
-	fontSize := a.fontSize
-	if a.fitText {
-		fontSize = 0 // <= 0 makes the renderer auto-fit
+	// Same options as a saved text label and the CLI (TextLabel.Options).
+	t := library.TextLabel{
+		Text: text, Orientation: a.textOrientationName, FontName: a.textFont,
+		FitText: a.fitText, FontSize: a.fontSize, Invert: a.textInvert,
+		WordBreakOnly: a.wordBreakOnly, PaddingMM: a.textPaddingMM, Align: a.textAlign,
 	}
-	opts := imaging.TextOptions{
-		FontName:      a.textFont,
-		FontSize:      fontSize,
-		Orientation:   a.orientation,
-		AutoRotate:    a.textOrientationName == library.AutoRotate,
-		Invert:        a.textInvert,
-		WordBreakOnly: a.wordBreakOnly,
-		PaddingX:      int(a.textPaddingMM*imaging.DotsPerMM + 0.5),
-		Align:         imaging.TextAlignNamed(a.textAlign),
-	}
-
-	img, err := imaging.RenderTextWithOptions(text, a.labelSize.PixelW, a.labelSize.PixelH, opts)
+	img, err := imaging.RenderTextWithOptions(text, a.labelSize.PixelW, a.labelSize.PixelH, t.Options())
 	if err != nil {
 		return
 	}
 
 	a.sourceImg = img
 	a.updatePreview()
+	a.updatePrintButton()
+}
 
-	if a.currentPrinter() != nil {
+// updatePrintButton enables Print while a printer is connected and no job
+// is being sent. Main thread only.
+func (a *App) updatePrintButton() {
+	if a.printBtn == nil { // widget callbacks fire while buildUI runs
+		return
+	}
+	if a.currentPrinter() != nil && !a.printing {
 		a.printBtn.Enable()
+	} else {
+		a.printBtn.Disable()
+	}
+}
+
+// printDuration estimates how long the printer takes for copies labels of
+// size once the job is sent: about 20 mm/s plus a second per label.
+func printDuration(size tspl.LabelSize, copies int) time.Duration {
+	perLabel := time.Second + time.Duration(size.Height/20*float64(time.Second))
+	return time.Duration(copies) * perLabel
+}
+
+// waitUntilPrinted returns once the printer has finished the job just sent.
+// The printer ignores a job that arrives while it prints, so Print must
+// stay off until then. It asks the printer (TSPL status); if the printer
+// doesn't answer, it waits for the estimate. It never waits longer than
+// twice the estimate plus 10 s.
+func waitUntilPrinted(p *printer.Printer, estimate time.Duration) {
+	const poll = 500 * time.Millisecond
+	start := time.Now()
+	limit := 2*estimate + 10*time.Second
+	// Right after sending, the printer may not have started yet and still
+	// report ready; only trust "ready" once it was seen printing or the
+	// first label should be out.
+	minWait := min(estimate, 3*time.Second)
+	sawPrinting := false
+	for time.Since(start) < limit {
+		time.Sleep(poll)
+		s, err := p.Status()
+		if err != nil { // no status support (or a link problem)
+			if rest := estimate - time.Since(start); rest > 0 {
+				time.Sleep(rest)
+			}
+			return
+		}
+		if s&printer.StatusPrinting != 0 {
+			sawPrinting = true
+		} else if sawPrinting || time.Since(start) >= minWait {
+			return
+		}
 	}
 }
 
 func (a *App) print() {
+	if a.printing {
+		return // one job at a time
+	}
 	// Capture the printer once: a disconnect while printing must not leave
 	// the print goroutine with a nil printer.
 	p := a.currentPrinter()
@@ -1179,10 +1220,17 @@ func (a *App) print() {
 
 	// Send to printer
 	a.statusLabel.SetText("Printing…")
-	a.printBtn.Disable()
+	a.printing = true
+	a.updatePrintButton()
+	a.batteryQuietUntil.Store(math.MaxInt64)
+	estimate := printDuration(a.labelSize, a.copies)
 
 	go func() {
 		err := p.Print(job)
+		if err == nil {
+			waitUntilPrinted(p, estimate) // Print stays off meanwhile
+		}
+		a.batteryQuietUntil.Store(time.Now().Add(5 * time.Second).UnixNano())
 
 		fyne.Do(func() {
 			if err != nil {
@@ -1194,9 +1242,8 @@ func (a *App) print() {
 					a.recordPrint(historyItem)
 				}
 			}
-			if a.currentPrinter() != nil {
-				a.printBtn.Enable()
-			}
+			a.printing = false
+			a.updatePrintButton()
 		})
 	}()
 }

@@ -2,7 +2,7 @@
 # uses its own Noto Emoji for emoji in text fields instead.
 GOTAGS = -tags no_emoji
 
-.PHONY: build run clean deps setup install-deps build-windows build-linux build-all
+.PHONY: build run clean deps setup install-deps build-windows winres build-linux build-macos app-macos install-macos build-all
 
 # Default build for current platform
 build:
@@ -23,10 +23,18 @@ setup:
 
 # === Cross-compilation targets ===
 
-# Build for Windows (from Linux)
+# Build for Windows (from Linux). -H=windowsgui: no console window next to
+# the app. The icon is embedded when cmd/nelko-print/rsrc_windows_amd64.syso
+# exists (make winres, or scripts/build-windows.sh on Windows).
 build-windows:
 	GOOS=windows GOARCH=amd64 CGO_ENABLED=1 CC=x86_64-w64-mingw32-gcc \
-		go build $(GOTAGS) -o nelko-print.exe ./cmd/nelko-print
+		go build $(GOTAGS) -ldflags "-H=windowsgui" -o nelko-print.exe ./cmd/nelko-print
+
+# Windows icon and version info, as a .syso the Go linker picks up.
+winres:
+	go run github.com/tc-hib/go-winres@latest simply --arch amd64 --icon winres/icon.png \
+		--manifest none --product-name "Nelko P21 Print" --file-description "Nelko P21 Print" \
+		--out cmd/nelko-print/rsrc
 
 # Build for Linux explicitly
 build-linux:

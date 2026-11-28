@@ -1,8 +1,10 @@
 package library
 
 import (
+	"bytes"
 	"image"
 	"image/color"
+	"image/png"
 	"testing"
 
 	"nelko-print/internal/tspl"
@@ -72,7 +74,7 @@ func TestImageAndCableItemsRender(t *testing.T) {
 			src.SetGray(x, y, color.Gray{0})
 		}
 	}
-	il, err := NewImageLabel(src, 128, false)
+	il, err := NewImageLabel(src, size, 128, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,5 +103,32 @@ func TestImageAndCableItemsRender(t *testing.T) {
 	b.Text = &TextLabel{Text: "Ho"}
 	if SameLabel(a, b) {
 		t.Error("different text should differ")
+	}
+}
+
+// An auto-rotated picture is stored as loaded and turned when printed; one
+// saved as "Original" prints as stored.
+func TestImageItemKeepsOrientation(t *testing.T) {
+	size := tspl.Label14x40
+	landscape := image.NewGray(image.Rect(0, 0, 568, 192)) // twice the label, turned
+	for _, auto := range []bool{true, false} {
+		il, err := NewImageLabel(landscape, size, 128, false, auto)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stored, err := png.Decode(bytes.NewReader(il.PNG))
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := stored.Bounds()
+		if b.Dx() <= b.Dy() {
+			t.Errorf("auto=%v: stored %v, want the picture as loaded (landscape)", auto, b)
+		}
+		if auto && (il.Orientation != AutoRotate || b.Dx() != size.PixelH) {
+			t.Errorf("auto: orientation %q, stored %v; want it to fill the label once turned", il.Orientation, b)
+		}
+		if !auto && il.Orientation != "" {
+			t.Errorf("original: orientation %q", il.Orientation)
+		}
 	}
 }

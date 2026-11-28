@@ -38,7 +38,33 @@ var (
 	bleEnabled   bool
 	bleScanMu    sync.Mutex
 	errBLEClosed = errors.New("BLE connection closed")
+
+	// openPorts are the connected printers by address, so a disconnect the
+	// system reports can mark the right link as lost.
+	openPortsMu sync.Mutex
+	openPorts   = map[string]*blePort{}
 )
+
+// addressKey normalises an address for openPorts.
+func addressKey(a bluetooth.Address) string { return strings.ToLower(a.String()) }
+
+// onConnectionChange is the adapter's connect handler. A write without
+// response never fails on macOS, so a printer that switched off or went out
+// of range would otherwise look connected forever; the system's disconnect
+// event marks its link as lost instead.
+func onConnectionChange(d bluetooth.Device, connected bool) {
+	if connected {
+		return
+	}
+	openPortsMu.Lock()
+	p := openPorts[addressKey(d.Address)]
+	openPortsMu.Unlock()
+	if p != nil {
+		p.mu.Lock()
+		p.dead = true
+		p.mu.Unlock()
+	}
+}
 
 func enableBLE() error {
 	bleEnableMu.Lock()
@@ -46,6 +72,7 @@ func enableBLE() error {
 	if bleEnabled {
 		return nil
 	}
+	bleAdapter.SetConnectHandler(onConnectionChange)
 	if err := bleAdapter.Enable(); err != nil {
 		return fmt.Errorf("Bluetooth adapter not available: %w", err)
 	}
@@ -102,6 +129,41 @@ func ScanBLEDevices(duration time.Duration) ([]printer.BluetoothDevice, error) {
 	return devices, nil
 }
 
+// SeeBLEDevice scans for up to duration and reports whether the device
+// with address (as from ScanBLEDevices) is advertising, i.e. switched on
+// and in range. It stops as soon as it sees it.
+func SeeBLEDevice(address string, duration time.Duration) (bool, error) {
+	if err := enableBLE(); err != nil {
+		return false, err
+	}
+	bleScanMu.Lock()
+	defer bleScanMu.Unlock()
+
+	want := strings.ToLower(address)
+	seen := make(chan struct{})
+	var once sync.Once
+	done := make(chan error, 1)
+	go func() {
+		done <- bleAdapter.Scan(func(_ *bluetooth.Adapter, r bluetooth.ScanResult) {
+			if strings.ToLower(r.Address.String()) == want {
+				once.Do(func() { close(seen) })
+			}
+		})
+	}()
+
+	found := false
+	select {
+	case err := <-done: // scan failed to start
+		return false, fmt.Errorf("BLE scan failed: %w", err)
+	case <-seen:
+		found = true
+	case <-time.After(duration):
+	}
+	bleAdapter.StopScan()
+	<-done
+	return found, nil
+}
+
 // ConnectBLE connects to a BLE printer by the address reported by
 // ScanBLEDevices and returns a Printer that talks to it over GATT.
 func ConnectBLE(address string, timeout time.Duration) (*printer.Printer, error) {
@@ -138,7 +200,7 @@ func ConnectBLE(address string, timeout time.Duration) (*printer.Printer, error)
 		return nil, fmt.Errorf("BLE connect to %s: %w", address, printer.ErrTimeout)
 	}
 
-	port, err := newBLEPort(dev)
+	port, err := newBLEPort(dev, addressKey(addr))
 	if err != nil {
 		dev.Disconnect()
 		return nil, err
@@ -153,6 +215,7 @@ type blePort struct {
 	write  bluetooth.DeviceCharacteristic
 	notify bluetooth.DeviceCharacteristic
 	chunk  int
+	key    string // in openPorts
 
 	mu     sync.Mutex
 	buf    []byte
@@ -161,7 +224,7 @@ type blePort struct {
 	dead   bool // a write failed: the link is gone
 }
 
-func newBLEPort(dev bluetooth.Device) (*blePort, error) {
+func newBLEPort(dev bluetooth.Device, key string) (*blePort, error) {
 	services, err := dev.DiscoverServices([]bluetooth.UUID{bleServiceUUID})
 	if err != nil || len(services) == 0 {
 		return nil, fmt.Errorf("printer service %s not found: %v", bleServiceUUID, err)
@@ -171,7 +234,7 @@ func newBLEPort(dev bluetooth.Device) (*blePort, error) {
 		return nil, fmt.Errorf("printer characteristics not found: %w", err)
 	}
 
-	p := &blePort{dev: dev, data: make(chan struct{}, 1), chunk: 20}
+	p := &blePort{dev: dev, key: key, data: make(chan struct{}, 1), chunk: 20}
 	var haveWrite, haveNotify bool
 	for _, c := range chars {
 		switch c.UUID() {
@@ -192,6 +255,9 @@ func newBLEPort(dev bluetooth.Device) (*blePort, error) {
 	if err := p.notify.EnableNotifications(p.onNotify); err != nil {
 		return nil, fmt.Errorf("enable notifications: %w", err)
 	}
+	openPortsMu.Lock()
+	openPorts[key] = p
+	openPortsMu.Unlock()
 	return p, nil
 }
 
@@ -269,12 +335,17 @@ func (p *blePort) Close() error {
 	}
 	p.closed = true
 	p.mu.Unlock()
+	openPortsMu.Lock()
+	if openPorts[p.key] == p {
+		delete(openPorts, p.key)
+	}
+	openPortsMu.Unlock()
 	p.notify.EnableNotifications(nil)
 	return p.dev.Disconnect()
 }
 
-// Alive reports whether the link is still usable. Not every platform reports
-// disconnects, so a failed write is also treated as a lost link.
+// Alive reports whether the link is still usable: not closed, no disconnect
+// reported by the system (see onConnectionChange) and no failed write.
 func (p *blePort) Alive() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()

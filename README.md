@@ -61,7 +61,7 @@ a few minutes.
    git clone https://github.com/andrelung/Fyne-P21-Print.git && cd Fyne-P21-Print && make install-macos
    ```
 3. Open **Nelko P21 Print** from `~/Applications` (or Spotlight).
-4. Turn the printer on. In the **Bluetooth LE Printer** row, click the search
+4. Turn the printer on. In the **Bluetooth LE** row, click the search
    button, pick your printer and click **Connect**. macOS asks once for
    Bluetooth permission; click **Allow**. No pairing needed.
 
@@ -103,23 +103,23 @@ macOS asks once for Bluetooth access for Nelko P21 Print.
 ./nelko-print
 ```
 
-Use the **Bluetooth LE Printer** row (no pairing needed), or pair the printer
-in your system settings and use the classic **Bluetooth Printer** row.
+Use the **Bluetooth LE** row (no pairing needed), or pair the printer
+in your system settings and use the **classic Bluetooth** row below it.
 The classic connection asks for your password via `pkexec`.
 
 ## Install on Windows
 
-Build with Go 1.26+ (`go build -o nelko-print.exe ./cmd/nelko-print`), or
-cross-compile from Linux with `make build-windows`. Then either use the
-**Bluetooth LE Printer** row, or pair the printer in Windows Bluetooth settings
+Build with Go 1.26+ and MinGW using `scripts/build-windows.sh` (adds the icon and
+hides the console window), or cross-compile from Linux with `make build-windows`.
+Then either use the **Bluetooth LE** row, or pair the printer in Windows Bluetooth settings
 and select its COM port.
 
 ## Troubleshooting
 
 - **Printer not found:** make sure it's switched on and nearby. For the classic
-  Bluetooth row it must also be paired in your system settings.
+  classic Bluetooth row it must also be paired in your system settings.
 - **"Host is down" (Linux) or no COM port (Windows):** your printer is
-  probably Bluetooth LE-only. Use the **Bluetooth LE Printer** row.
+  probably Bluetooth LE-only. Use the **Bluetooth LE** row.
 - **"Permission denied" on `/dev/rfcomm0` (Linux):** run
   `sudo usermod -aG dialout $USER`, then log out and back in.
 - **macOS app closes when you click the BLE search button:** you started the
