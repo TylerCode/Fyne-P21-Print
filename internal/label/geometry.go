@@ -46,12 +46,15 @@ func RotateImage(src image.Image, deg int) image.Image {
 	ncx, ncy := float64(nw)/2, float64(nh)/2
 	for y := 0; y < nh; y++ {
 		for x := 0; x < nw; x++ {
-			dx := float64(x) - ncx
-			dy := float64(y) - ncy
+			// Work with pixel centres (x+0.5): using corners put every
+			// pixel half a dot off, so a 90° turn dropped one edge row and
+			// shifted the rest by one dot.
+			dx := float64(x) + 0.5 - ncx
+			dy := float64(y) + 0.5 - ncy
 			// inverse rotation: dst -> src
 			sx := cos*dx + sin*dy + cx
 			sy := -sin*dx + cos*dy + cy
-			ix, iy := int(math.Round(sx)), int(math.Round(sy))
+			ix, iy := int(math.Floor(sx)), int(math.Floor(sy))
 			if ix >= 0 && ix < w && iy >= 0 && iy < h {
 				dst.Set(x, y, src.At(b.Min.X+ix, b.Min.Y+iy))
 			}
