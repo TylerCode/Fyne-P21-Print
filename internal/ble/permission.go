@@ -33,8 +33,13 @@ func WaitForBLEPermission(waiting func()) error {
 		case BLEPermissionDenied, BLEPermissionRestricted:
 			return ErrBLEPermissionDenied
 		}
-		if !notified && waiting != nil {
-			waiting()
+		if !notified {
+			// Nothing has asked yet (the BLE library creates its Bluetooth
+			// manager lazily), so show the macOS prompt now.
+			requestPrompt()
+			if waiting != nil {
+				waiting()
+			}
 			notified = true
 		}
 		time.Sleep(250 * time.Millisecond)

@@ -46,6 +46,10 @@ func bleAuthorization() BLEPermission {
 	return BLEPermission(C.bleAuthorization())
 }
 
+// requestPrompt makes macOS show the Bluetooth permission prompt if the
+// permission is undecided.
+func requestPrompt() { C.requestBLEPermission() }
+
 // AskBLEPermissionAgain resets this app's Bluetooth permission to
 // "not decided" (tccutil only touches this app's own entry) and shows the
 // macOS prompt again. Use WaitForBLEPermission afterwards for the answer.
