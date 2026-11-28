@@ -163,6 +163,9 @@ func (a *App) showAboutDialog() {
 	dialog.ShowCustom("About", "Close", content, a.window)
 }
 
+// setupHowToURL is the pairing/connection how-to in the original project.
+const setupHowToURL = "https://github.com/TylerCode/Fyne-P21-Print#usage"
+
 func parseURL(urlStr string) *url.URL {
 	u, _ := url.Parse(urlStr)
 	return u
@@ -183,7 +186,12 @@ func (a *App) buildUI() fyne.CanvasObject {
 	a.batteryLabel = widget.NewLabel("")
 
 	// === BLUETOOTH CONNECTION SECTION ===
-	btLabel := widget.NewLabel("Bluetooth Printer:")
+	// (i) opens the original project's how-to for pairing and connecting.
+	btHelpBtn := widget.NewButtonWithIcon("", theme.InfoIcon(), func() {
+		_ = a.fyneApp.OpenURL(parseURL(setupHowToURL))
+	})
+	btHelpBtn.Importance = widget.LowImportance
+	btLabel := container.NewHBox(widget.NewLabel("Bluetooth Printer:"), btHelpBtn)
 	a.btDeviceSelect = widget.NewSelect([]string{}, func(s string) {})
 	a.refreshBTBtn = widget.NewButtonWithIcon("", theme.ViewRefreshIcon(), func() {
 		a.refreshBluetoothDevices()
