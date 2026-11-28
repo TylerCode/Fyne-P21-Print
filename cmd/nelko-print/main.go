@@ -743,6 +743,19 @@ func (a *App) scanBLEDevices(autoConnect bool) {
 	}
 	defer a.bleScanning.Store(false)
 
+	// On macOS, wait until the Bluetooth permission prompt is answered:
+	// scanning earlier times out and the BLE library can't retry.
+	if err := printer.WaitForBLEPermission(func() {
+		a.bleDeviceSelect.PlaceHolder = "Bluetooth LE: waiting for permission…"
+		a.bleDeviceSelect.Refresh()
+		a.statusLabel.SetText("Allow Bluetooth access in the macOS prompt to find printers")
+	}); err != nil {
+		a.bleDeviceSelect.PlaceHolder = "Bluetooth LE: access not allowed"
+		a.bleDeviceSelect.Refresh()
+		a.statusLabel.SetText(err.Error())
+		return
+	}
+
 	done := a.showScanProgress()
 	a.bleDeviceSelect.PlaceHolder = "Bluetooth LE: scanning…"
 	a.bleDeviceSelect.Refresh()

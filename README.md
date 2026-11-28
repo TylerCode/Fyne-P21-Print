@@ -63,6 +63,10 @@ a few minutes.
    Bluetooth permission; click **Allow**. No pairing needed.
 
 To update later, run `git pull && make install-macos` in the same folder.
+macOS asks for Bluetooth permission again after each rebuild, because each
+build gets a new ad-hoc signature. To keep the permission, sign with a code
+signing certificate from your keychain:
+`make install-macos MACOS_SIGN_IDENTITY="Your certificate name"`.
 
 > Always start the app as **Nelko P21 Print.app**. Bluetooth LE doesn't work
 > if you run the bare `nelko-print` binary: macOS stops it on the first scan.

@@ -36,12 +36,17 @@ build-macos:
 # first BLE scan unless it runs as an app that declares
 # NSBluetoothAlwaysUsageDescription (see cmd/nelko-print/Info.plist).
 MACOS_APP = Nelko P21 Print.app
+# Signing identity. "-" (ad-hoc) gives every build a new identity, so macOS
+# asks for Bluetooth permission again after each rebuild. Set it to a code
+# signing certificate in your keychain to keep the permission, e.g.
+#   make install-macos MACOS_SIGN_IDENTITY="Nelko Local Signing"
+MACOS_SIGN_IDENTITY ?= -
 app-macos: build-macos
 	rm -rf "$(MACOS_APP)"
 	mkdir -p "$(MACOS_APP)/Contents/MacOS" "$(MACOS_APP)/Contents/Resources"
 	cp nelko-print "$(MACOS_APP)/Contents/MacOS/nelko-print"
 	cp cmd/nelko-print/Info.plist "$(MACOS_APP)/Contents/Info.plist"
-	codesign --force --sign - "$(MACOS_APP)"
+	codesign --force --sign "$(MACOS_SIGN_IDENTITY)" "$(MACOS_APP)"
 
 # Copy the app bundle to ~/Applications
 install-macos: app-macos
