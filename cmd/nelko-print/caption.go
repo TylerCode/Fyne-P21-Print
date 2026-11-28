@@ -5,6 +5,7 @@ import (
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/theme"
+	"fyne.io/fyne/v2/widget"
 )
 
 // caption is small, dimmed helper text (scale marks, tips). It is inset
@@ -35,4 +36,9 @@ func (insetLayout) MinSize(objs []fyne.CanvasObject) fyne.Size {
 		min = min.Max(o.MinSize())
 	}
 	return fyne.NewSize(min.Width+2*pad, min.Height)
+}
+
+// sectionHeading is the bold title of a group of settings in the left panel.
+func sectionHeading(text string) *widget.Label {
+	return widget.NewLabelWithStyle(text, fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 }

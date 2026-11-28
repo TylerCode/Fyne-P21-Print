@@ -211,7 +211,7 @@ func (a *App) buildUI() fyne.CanvasObject {
 		_ = a.fyneApp.OpenURL(parseURL(setupHowToURL))
 	})
 	btHelpBtn.Importance = widget.LowImportance
-	printerHeader := container.NewBorder(nil, nil, widget.NewLabel("Printer"), btHelpBtn)
+	printerHeader := container.NewBorder(nil, nil, sectionHeading("Printer"), btHelpBtn)
 
 	// Classic (paired) Bluetooth row; the placeholder names the connection.
 	a.btDeviceSelect = widget.NewSelect([]string{}, func(s string) {})
@@ -283,7 +283,7 @@ func (a *App) buildUI() fyne.CanvasObject {
 
 	// Advanced section (manual port)
 	advancedContent := container.NewVBox(
-		widget.NewLabel("Manual Port (if already connected):"),
+		widget.NewLabel("For a port connected outside the app, e.g. /dev/rfcomm0:"),
 		manualRow,
 	)
 
@@ -517,15 +517,18 @@ func (a *App) buildUI() fyne.CanvasObject {
 
 	// Left panel - Connection and Settings
 	leftPanel := container.NewVBox(
+		// Printer section: both connection rows, then the manual port as
+		// a collapsed part of the same section.
 		printerHeader,
 		bleRow,
 		btRow,
-		widget.NewSeparator(),
 		widget.NewAccordion(
-			widget.NewAccordionItem("Advanced", advancedContent),
+			widget.NewAccordionItem("Manual serial port", advancedContent),
 		),
 		widget.NewSeparator(),
-		widget.NewLabel("Label Size"),
+		// Label section: settings for what is printed.
+		sectionHeading("Label"),
+		widget.NewLabel("Size"),
 		sizeSelect,
 		densityHeader,
 		densitySlider,
