@@ -11,8 +11,6 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
-	"fyne.io/fyne/v2/dialog"
-	"fyne.io/fyne/v2/storage"
 	"fyne.io/fyne/v2/widget"
 
 	"nelko-print/internal/fonts"
@@ -85,63 +83,42 @@ func (a *App) rebuildDesigner() {
 }
 
 func (a *App) designerLoadImage() {
-	fd := dialog.NewFileOpen(func(r fyne.URIReadCloser, err error) {
-		if err != nil || r == nil {
-			return
-		}
-		defer r.Close()
-		img, _, derr := image.Decode(r)
-		if derr != nil {
-			dialog.ShowError(derr, a.window)
-			return
+	a.openFile("Add image", imageExts, func(r io.Reader) error {
+		img, _, err := image.Decode(r)
+		if err != nil {
+			return err
 		}
 		a.designCanvas.Add(label.NewImage(img))
 		a.refreshDesignerProps()
-	}, a.window)
-	fd.SetFilter(storage.NewExtensionFileFilter([]string{".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp"}))
-	fd.Show()
+		return nil
+	})
 }
 
 func (a *App) designerSave() {
-	fd := dialog.NewFileSave(func(w fyne.URIWriteCloser, err error) {
-		if err != nil || w == nil {
-			return
-		}
-		defer w.Close()
+	a.saveFile("Save label design", "label.nlbl", []string{"nlbl"}, func(w io.Writer) error {
 		// Store the label size so loading the design restores it.
 		a.designDoc.LabelSize = a.labelSize.Name
-		data, merr := label.MarshalDocument(a.designDoc)
-		if merr != nil {
-			dialog.ShowError(merr, a.window)
-			return
+		data, err := label.MarshalDocument(a.designDoc)
+		if err != nil {
+			return err
 		}
-		if _, werr := w.Write(data); werr != nil {
-			dialog.ShowError(werr, a.window)
-		}
-	}, a.window)
-	fd.SetFileName("label.nlbl")
-	fd.Show()
+		_, err = w.Write(data)
+		return err
+	})
 }
 
 func (a *App) designerLoad() {
-	fd := dialog.NewFileOpen(func(r fyne.URIReadCloser, err error) {
-		if err != nil || r == nil {
-			return
+	a.openFile("Load label design", []string{"nlbl", "json"}, func(r io.Reader) error {
+		data, err := io.ReadAll(r)
+		if err != nil {
+			return err
 		}
-		defer r.Close()
-		data, rerr := io.ReadAll(r)
-		if rerr != nil {
-			dialog.ShowError(rerr, a.window)
-			return
-		}
-		doc, derr := label.UnmarshalDocument(data)
-		if derr != nil {
-			dialog.ShowError(derr, a.window)
-			return
+		doc, err := label.UnmarshalDocument(data)
+		if err != nil {
+			return err
 		}
 		if doc.LabelSize != "" && !knownLabelSize(doc.LabelSize) {
-			dialog.ShowError(fmt.Errorf("this design uses an unsupported label size: %s", doc.LabelSize), a.window)
-			return
+			return fmt.Errorf("this design uses an unsupported label size: %s", doc.LabelSize)
 		}
 		a.designDoc = doc
 		a.designCanvas.SetDocument(doc)
@@ -149,24 +126,14 @@ func (a *App) designerLoad() {
 			a.sizeSelect.SetSelected(doc.LabelSize) // older files keep the current size
 		}
 		a.rebuildDesigner()
-	}, a.window)
-	fd.SetFilter(storage.NewExtensionFileFilter([]string{".nlbl", ".json"}))
-	fd.Show()
+		return nil
+	})
 }
 
 func (a *App) designerExportPNG() {
-	fd := dialog.NewFileSave(func(w fyne.URIWriteCloser, err error) {
-		if err != nil || w == nil {
-			return
-		}
-		defer w.Close()
-		img := label.Render(a.designDoc, a.labelSize)
-		if perr := png.Encode(w, img); perr != nil {
-			dialog.ShowError(perr, a.window)
-		}
-	}, a.window)
-	fd.SetFileName("label.png")
-	fd.Show()
+	a.saveFile("Export label as PNG", "label.png", []string{"png"}, func(w io.Writer) error {
+		return png.Encode(w, label.Render(a.designDoc, a.labelSize))
+	})
 }
 
 // refreshDesignerProps rebuilds the property strip for the selected element.

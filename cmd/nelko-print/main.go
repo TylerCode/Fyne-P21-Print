@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"fmt"
 	"image"
+	"io"
 	"net/url"
 	"os"
 	"strings"
@@ -16,7 +17,6 @@ import (
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
-	"fyne.io/fyne/v2/storage"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
@@ -981,33 +981,19 @@ func (a *App) disconnect() {
 }
 
 func (a *App) loadImage() {
-	fd := dialog.NewFileOpen(func(reader fyne.URIReadCloser, err error) {
+	a.openFile("Load image", imageExts, func(r io.Reader) error {
+		img, _, err := image.Decode(r)
 		if err != nil {
-			dialog.ShowError(err, a.window)
-			return
+			return err
 		}
-		if reader == nil {
-			return
-		}
-		defer reader.Close()
-
-		img, _, err := image.Decode(reader)
-		if err != nil {
-			dialog.ShowError(err, a.window)
-			return
-		}
-
 		a.loadedImg = img
 		a.sourceImg = a.imageTabSource()
 		a.updatePreview()
-
 		if a.printer != nil {
 			a.printBtn.Enable()
 		}
-	}, a.window)
-
-	fd.SetFilter(storage.NewExtensionFileFilter([]string{".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp"}))
-	fd.Show()
+		return nil
+	})
 }
 
 // imageTabSource is the loaded image as the Image tab prints it: turned a
