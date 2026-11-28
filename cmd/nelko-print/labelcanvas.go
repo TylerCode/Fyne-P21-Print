@@ -117,7 +117,16 @@ func (c *labelCanvas) DeleteSelected() {
 	c.fire()
 }
 
+// unfocus takes keyboard focus away from text fields (e.g. the property
+// strip), so Delete/Backspace reach the window and delete the selection.
+func (c *labelCanvas) unfocus() {
+	if cv := fyne.CurrentApp().Driver().CanvasForObject(c); cv != nil {
+		cv.Unfocus()
+	}
+}
+
 func (c *labelCanvas) selectElement(el label.Element) {
+	c.unfocus()
 	if c.selected == el {
 		return
 	}
@@ -217,6 +226,7 @@ func (c *labelCanvas) MinSize() fyne.Size {
 
 // Tapped on empty canvas deselects.
 func (c *labelCanvas) Tapped(_ *fyne.PointEvent) {
+	c.unfocus()
 	if c.selected == nil {
 		return
 	}

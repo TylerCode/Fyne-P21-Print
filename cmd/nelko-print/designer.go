@@ -23,6 +23,17 @@ func (a *App) buildDesignerTab() fyne.CanvasObject {
 	a.designCanvas = newLabelCanvas(a.designDoc, a.labelSize, a.rebuildDesigner)
 	a.designProps = container.NewVBox(widget.NewLabel("Select an element to edit"))
 
+	// Delete/Backspace removes the selected element. The window only gets
+	// keys no text field takes; the canvas drops text focus on a click.
+	a.window.Canvas().SetOnTypedKey(func(ev *fyne.KeyEvent) {
+		if a.activeTab != "Designer" || a.designCanvas.Selected() == nil {
+			return
+		}
+		if ev.Name == fyne.KeyDelete || ev.Name == fyne.KeyBackspace {
+			a.designCanvas.DeleteSelected()
+		}
+	})
+
 	addText := widget.NewButton("+ Text", func() {
 		a.designCanvas.Add(label.NewText("Text"))
 		a.refreshDesignerProps()
