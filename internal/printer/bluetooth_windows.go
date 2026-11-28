@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )
 
@@ -254,13 +255,9 @@ func ListSerialPorts() ([]string, error) {
 	// Read from registry
 	key, err := registry.OpenKey(registry.LOCAL_MACHINE, `HARDWARE\DEVICEMAP\SERIALCOMM`, registry.READ)
 	if err != nil {
-		// Fallback: check common COM ports
-		for i := 1; i <= 20; i++ {
-			port := fmt.Sprintf("COM%d", i)
-			// Try to check if port exists (this is a rough check)
-			ports = append(ports, port)
-		}
-		return ports[:4], nil // Return first 4 as fallback
+		// Registry not readable: ask Windows which COM devices exist
+		// (QueryDosDevice doesn't open the port).
+		return existingCOMPorts(), nil
 	}
 	defer key.Close()
 
@@ -289,4 +286,22 @@ func FindAvailableRFCOMMDevice() (string, int, error) {
 		return "", -1, fmt.Errorf("no COM ports found")
 	}
 	return ports[0], 0, nil
+}
+
+// existingCOMPorts lists the COM ports Windows knows about, COM1..COM256,
+// using QueryDosDevice, which reports a device without opening it.
+func existingCOMPorts() []string {
+	var ports []string
+	buf := make([]uint16, 512)
+	for i := 1; i <= 256; i++ {
+		name := fmt.Sprintf("COM%d", i)
+		p, err := windows.UTF16PtrFromString(name)
+		if err != nil {
+			continue
+		}
+		if n, err := windows.QueryDosDevice(p, &buf[0], uint32(len(buf))); err == nil && n > 0 {
+			ports = append(ports, name)
+		}
+	}
+	return ports
 }
