@@ -100,13 +100,30 @@ func (c *Command) String() string {
 
 // BuildPrintJob creates a complete print job for the P21
 func BuildPrintJob(size LabelSize, density int, bitmap []byte, copies int) []byte {
+	// The P21 prints the last row of a BITMAP thin and broken. Append blank
+	// rows so the label's last row is never the bitmap's last row.
+	widthBytes := size.PixelW / 8
+	padded := append(append([]byte(nil), bitmap...), whiteRows(widthBytes, bitmapPadRows)...)
 	cmd := New()
 	cmd.Size(size.Width, size.Height).
 		Gap(5.0, 0).
 		Direction(0, 0).
 		Density(density).
 		CLS().
-		Bitmap(0, 0, size.PixelW/8, size.PixelH, bitmap).
+		Bitmap(0, 0, widthBytes, size.PixelH+bitmapPadRows, padded).
 		Print(copies)
 	return cmd.Bytes()
+}
+
+// bitmapPadRows blank rows follow every label bitmap (1 mm at 8 dots/mm).
+const bitmapPadRows = 8
+
+// whiteRows returns n bitmap rows of paper. In BITMAP mode the print
+// buffer uses 1 bits for paper and 0 bits for black dots.
+func whiteRows(widthBytes, n int) []byte {
+	b := make([]byte, widthBytes*n)
+	for i := range b {
+		b[i] = 0xFF
+	}
+	return b
 }
