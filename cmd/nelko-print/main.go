@@ -927,6 +927,17 @@ func (a *App) refreshActivePreview() {
 	}
 }
 
+// monoSettings is the threshold and invert used to turn the active tab's
+// label into printer dots. The Image tab's Threshold and Invert belong to
+// that tab only: the other tabs draw pure black and white, with their own
+// Invert, and used to come out inverted when the Image tab's was ticked.
+func (a *App) monoSettings() (threshold uint8, invert bool) {
+	if a.activeTab == "Image" {
+		return a.threshold, a.invert
+	}
+	return 128, false
+}
+
 func (a *App) clearPreview() {
 	// sizeSelect.SetSelected fires before the preview widget exists.
 	if a.previewImg == nil {
@@ -941,7 +952,8 @@ func (a *App) updatePreview() {
 	}
 
 	// Convert to monochrome for preview
-	mono := imaging.ToMonochrome(a.sourceImg, a.labelSize.PixelW, a.labelSize.PixelH, a.threshold, a.invert)
+	threshold, invert := a.monoSettings()
+	mono := imaging.ToMonochrome(a.sourceImg, a.labelSize.PixelW, a.labelSize.PixelH, threshold, invert)
 	preview := imaging.PreviewMonochrome(mono, a.labelSize.PixelW, a.labelSize.PixelH)
 
 	// Show text labels landscape, the way they are read and the way the
@@ -1083,7 +1095,8 @@ func (a *App) print() {
 	}
 
 	// Convert image to bitmap
-	bitmap := imaging.ToMonochrome(a.sourceImg, a.labelSize.PixelW, a.labelSize.PixelH, a.threshold, !a.invert)
+	threshold, invert := a.monoSettings()
+	bitmap := imaging.ToMonochrome(a.sourceImg, a.labelSize.PixelW, a.labelSize.PixelH, threshold, !invert)
 
 	// Build print job
 	job := tspl.BuildPrintJob(a.labelSize, a.density, bitmap, a.copies)

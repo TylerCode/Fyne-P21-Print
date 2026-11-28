@@ -81,7 +81,8 @@ func (a *App) renderDesignPreview() {
 		return
 	}
 	a.sourceImg = label.Render(a.designDoc, a.labelSize)
-	mono := imaging.ToMonochrome(a.sourceImg, a.labelSize.PixelW, a.labelSize.PixelH, a.threshold, a.invert)
+	threshold, invert := a.monoSettings()
+	mono := imaging.ToMonochrome(a.sourceImg, a.labelSize.PixelW, a.labelSize.PixelH, threshold, invert)
 	prev := imaging.PreviewMonochrome(mono, a.labelSize.PixelW, a.labelSize.PixelH)
 	// Rotate the portrait preview back to landscape to match the editor.
 	prev = imaging.RotatePreviewForDisplay(prev)
