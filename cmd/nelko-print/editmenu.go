@@ -33,7 +33,13 @@ func (a *App) buildEditMenu() *fyne.Menu {
 	)
 	if nativedialog.Supported {
 		// Opens the system viewer; the emoji goes into the focused field.
-		emoji := fyne.NewMenuItem("Emoji & Symbols", func() { nativedialog.ShowCharacterPalette() })
+		emoji := fyne.NewMenuItem("Emoji & Symbols", func() {
+			var near fyne.CanvasObject
+			if f, ok := a.window.Canvas().Focused().(fyne.CanvasObject); ok {
+				near = f
+			}
+			a.showCharacterPalette(near)
+		})
 		emoji.Shortcut = &desktop.CustomShortcut{KeyName: fyne.KeySpace, Modifier: fyne.KeyModifierControl | fyne.KeyModifierSuper}
 		menu.Items = append(menu.Items, fyne.NewMenuItemSeparator(), emoji)
 	}

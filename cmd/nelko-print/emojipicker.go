@@ -58,6 +58,19 @@ func iconResource(r rune) fyne.Resource {
 	return res
 }
 
+// showCharacterPalette opens the macOS Emoji & Symbols viewer next to near
+// (the text field it types into), or next to the window if near is nil.
+func (a *App) showCharacterPalette(near fyne.CanvasObject) {
+	var pos fyne.Position
+	size := a.window.Canvas().Size()
+	if near != nil {
+		pos = fyne.CurrentApp().Driver().AbsolutePositionForObject(near)
+		size = near.Size()
+	}
+	s := a.window.Canvas().Scale() // Fyne units times this are macOS points
+	nativedialog.ShowCharacterPalette(pos.X*s, pos.Y*s, size.Width*s, size.Height*s)
+}
+
 // emojiPickerButton returns a button for inserting emoji into entry. On
 // macOS it opens the system Emoji & Symbols viewer (all emoji, with search);
 // elsewhere a grid of labelIcons. Either way the emoji goes in at the cursor.
@@ -66,7 +79,7 @@ func (a *App) emojiPickerButton(entry *widget.Entry) *widget.Button {
 	btn = widget.NewButtonWithIcon("", iconResource('🏷'), func() {
 		if nativedialog.Supported {
 			a.window.Canvas().Focus(entry)
-			nativedialog.ShowCharacterPalette()
+			a.showCharacterPalette(entry)
 			return
 		}
 		var pop *widget.PopUp

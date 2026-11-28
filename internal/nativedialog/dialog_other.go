@@ -14,4 +14,4 @@ func Save(title, defaultName string, exts []string) (string, bool) { return "", 
 func Open(title string, exts []string) (string, bool) { return "", false }
 
 // ShowCharacterPalette is only available on macOS.
-func ShowCharacterPalette() bool { return false }
+func ShowCharacterPalette(x, y, w, h float32) bool { return false }
