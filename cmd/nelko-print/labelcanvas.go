@@ -34,6 +34,13 @@ type labelCanvas struct {
 	selected label.Element
 	onChange func()
 	objects  *fyne.Container
+
+	// Built by Rebuild; while dragging, these are moved in place instead
+	// of rebuilding everything on every mouse movement.
+	widgets map[label.Element]*draggableImage
+	border  *canvas.Rectangle
+	resizeH *draggableHandle
+	rotateH *draggableHandle
 }
 
 func newLabelCanvas(doc *label.Document, size tspl.LabelSize, onChange func()) *labelCanvas {
@@ -187,18 +194,17 @@ func (c *labelCanvas) Rebuild() {
 	caption.Move(fyne.NewPos(canvasPadX, 8))
 	objs = append(objs, caption)
 
+	c.widgets = make(map[label.Element]*draggableImage, len(c.doc.Elements))
 	for _, el := range c.doc.Elements {
-		img, x, y := label.Place(el, c.scale)
-		w := float32(img.Bounds().Dx())
-		h := float32(img.Bounds().Dy())
-		ci := canvas.NewImageFromImage(img)
+		ci := canvas.NewImageFromImage(nil)
 		ci.FillMode = canvas.ImageFillStretch
 		di := newDraggableImage(c, el, ci)
-		di.Resize(fyne.NewSize(w, h))
-		di.Move(fyne.NewPos(canvasPadX+float32(x), canvasPadTop+float32(y)))
+		c.widgets[el] = di
+		c.renderWidget(el)
 		objs = append(objs, di)
 	}
 
+	c.border, c.resizeH, c.rotateH = nil, nil, nil
 	if c.selected != nil {
 		objs = append(objs, c.selectionOverlay()...)
 	}
@@ -208,27 +214,69 @@ func (c *labelCanvas) Rebuild() {
 }
 
 func (c *labelCanvas) selectionOverlay() []fyne.CanvasObject {
+	c.border = canvas.NewRectangle(color.Transparent)
+	c.border.StrokeColor = color.NRGBA{0x00, 0x77, 0xCC, 0xFF}
+	c.border.StrokeWidth = 1
+	c.resizeH = newDraggableHandle(c, handleResize, color.NRGBA{0x00, 0x77, 0xCC, 0xFF})
+	c.resizeH.Resize(fyne.NewSize(12, 12))
+	c.rotateH = newDraggableHandle(c, handleRotate, color.NRGBA{0xCC, 0x55, 0x00, 0xFF})
+	c.rotateH.Resize(fyne.NewSize(12, 12))
+	c.layoutOverlay()
+	return []fyne.CanvasObject{c.border, c.resizeH, c.rotateH}
+}
+
+// layoutOverlay positions the selection border and handles on the
+// selected element's box.
+func (c *labelCanvas) layoutOverlay() {
+	if c.selected == nil || c.border == nil {
+		return
+	}
 	b := c.selected.Bounds()
 	x := canvasPadX + float32(b.X*c.scale)
 	y := canvasPadTop + float32(b.Y*c.scale)
 	w := float32(b.W * c.scale)
 	h := float32(b.H * c.scale)
+	c.border.Resize(fyne.NewSize(w, h))
+	c.border.Move(fyne.NewPos(x, y))
+	c.resizeH.Move(fyne.NewPos(x+w-6, y+h-6))
+	c.rotateH.Move(fyne.NewPos(x+w/2-6, y-18))
+	canvas.Refresh(c.border)
+}
 
-	border := canvas.NewRectangle(color.Transparent)
-	border.StrokeColor = color.NRGBA{0x00, 0x77, 0xCC, 0xFF}
-	border.StrokeWidth = 1
-	border.Resize(fyne.NewSize(w, h))
-	border.Move(fyne.NewPos(x, y))
+// renderWidget redraws one element's image (after a resize or rotation)
+// and places it.
+func (c *labelCanvas) renderWidget(el label.Element) {
+	di := c.widgets[el]
+	if di == nil {
+		return
+	}
+	img, x, y := label.Place(el, c.scale)
+	di.img.Image = img
+	di.img.Refresh()
+	di.Resize(fyne.NewSize(float32(img.Bounds().Dx()), float32(img.Bounds().Dy())))
+	di.Move(fyne.NewPos(canvasPadX+float32(x), canvasPadTop+float32(y)))
+}
 
-	resize := newDraggableHandle(c, handleResize, color.NRGBA{0x00, 0x77, 0xCC, 0xFF})
-	resize.Resize(fyne.NewSize(12, 12))
-	resize.Move(fyne.NewPos(x+w-6, y+h-6))
+// moveWidget places an element's existing image after a move; its image
+// is unchanged, so nothing is redrawn.
+func (c *labelCanvas) moveWidget(el label.Element) {
+	di := c.widgets[el]
+	if di == nil {
+		return
+	}
+	b := el.Bounds()
+	sz := di.Size()
+	x := float32((b.X+b.W/2)*c.scale) - sz.Width/2
+	y := float32((b.Y+b.H/2)*c.scale) - sz.Height/2
+	di.Move(fyne.NewPos(canvasPadX+x, canvasPadTop+y))
+	canvas.Refresh(di)
+}
 
-	rotate := newDraggableHandle(c, handleRotate, color.NRGBA{0xCC, 0x55, 0x00, 0xFF})
-	rotate.Resize(fyne.NewSize(12, 12))
-	rotate.Move(fyne.NewPos(x+w/2-6, y-18))
-
-	return []fyne.CanvasObject{border, resize, rotate}
+// endDrag does the full update once a drag finishes: canvas, preview,
+// property strip and the remembered design.
+func (c *labelCanvas) endDrag() {
+	c.Rebuild()
+	c.fire()
 }
 
 func (c *labelCanvas) CreateRenderer() fyne.WidgetRenderer {
@@ -285,10 +333,10 @@ func (d *draggableImage) Dragged(e *fyne.DragEvent) {
 	b.X += float64(e.Dragged.DX) / d.c.scale
 	b.Y += float64(e.Dragged.DY) / d.c.scale
 	d.el.SetBounds(b)
-	d.c.Rebuild()
-	d.c.fire()
+	d.c.moveWidget(d.el) // cheap: the full update waits for DragEnd
+	d.c.layoutOverlay()
 }
-func (d *draggableImage) DragEnd() {}
+func (d *draggableImage) DragEnd() { d.c.endDrag() }
 
 var _ fyne.Tappable = (*draggableImage)(nil)
 var _ fyne.Draggable = (*draggableImage)(nil)
@@ -345,13 +393,17 @@ func (h *draggableHandle) Dragged(e *fyne.DragEvent) {
 		cy := canvasPadTop + float32((b.Y+b.H/2)*h.c.scale)
 		px := h.Position().X + e.Position.X
 		py := h.Position().Y + e.Position.Y
-		ang := int(degAtan2(float64(py-cy), float64(px-cx))) + 90
-		el.SetAngle(label.SnapAngle(ang))
+		ang := label.SnapAngle(int(degAtan2(float64(py-cy), float64(px-cx))) + 90)
+		if ang == el.Angle() {
+			return // same 45° step: nothing to redraw
+		}
+		el.SetAngle(ang)
 	}
-	h.c.Rebuild()
-	h.c.fire()
+	// Redraw only this element; the full update waits for DragEnd.
+	h.c.renderWidget(el)
+	h.c.layoutOverlay()
 }
-func (h *draggableHandle) DragEnd() {}
+func (h *draggableHandle) DragEnd() { h.c.endDrag() }
 
 var _ fyne.Draggable = (*draggableHandle)(nil)
 
