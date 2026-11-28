@@ -32,3 +32,27 @@ func TestTextRotatedDimsChange(t *testing.T) {
 		t.Error("expected rotated raster to swap dims")
 	}
 }
+
+// From 7DSMeliodas's fork: alignment moves the glyphs inside the box.
+func TestTextAlignment(t *testing.T) {
+	leftEdge := func(alignment string) int {
+		te := NewText("Hi")
+		te.FontSize = 8
+		te.Alignment = alignment
+		te.SetBounds(Rect{0, 0, 200, 40})
+		img := te.Raster(1)
+		b := img.Bounds()
+		for x := b.Min.X; x < b.Max.X; x++ {
+			for y := b.Min.Y; y < b.Max.Y; y++ {
+				if _, _, _, a := img.At(x, y).RGBA(); a > 0x8000 {
+					return x
+				}
+			}
+		}
+		return -1
+	}
+	l, c, r := leftEdge(AlignLeft), leftEdge(AlignCenter), leftEdge(AlignRight)
+	if !(l >= 0 && l < c && c < r) {
+		t.Errorf("left edges: left=%d center=%d right=%d", l, c, r)
+	}
+}

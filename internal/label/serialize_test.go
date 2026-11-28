@@ -74,3 +74,47 @@ func TestUnmarshalRejectsBadFormat(t *testing.T) {
 		t.Error("expected error for bad format")
 	}
 }
+
+// From 7DSMeliodas's fork, extended with the font name: text settings and
+// the label size survive a save/load round trip, independently per field.
+func TestIndependentTextFieldsRoundTrip(t *testing.T) {
+	first := NewText("Heading")
+	first.FontSize = 12
+	first.FontName = "Bold"
+	first.Invert = true
+	first.Alignment = AlignLeft
+	first.SetBounds(Rect{8, 4, 260, 40})
+	second := NewText("Details\nSecond line")
+	second.FontSize = 6
+	second.Alignment = AlignRight
+	second.SetAngle(45)
+	second.SetBounds(Rect{20, 48, 200, 44})
+	doc := &Document{LabelSize: "14x50mm", Elements: []Element{first, second}}
+	data, err := MarshalDocument(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := UnmarshalDocument(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.LabelSize != doc.LabelSize || len(got.Elements) != 2 {
+		t.Fatalf("document settings lost: %+v", got)
+	}
+	a, b := got.Elements[0].(*TextElement), got.Elements[1].(*TextElement)
+	if *a != *first || *b != *second {
+		t.Fatalf("field settings lost: %+v %+v", a, b)
+	}
+}
+
+func TestLegacyDocumentWithoutLabelSize(t *testing.T) {
+	data := []byte(`{"format":"nelko-label-v1","elements":[{"type":"text","w":200,"h":80,"text":"Old label","fontSize":24}]}`)
+	doc, err := UnmarshalDocument(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	te := doc.Elements[0].(*TextElement)
+	if doc.LabelSize != "" || te.Alignment != "" || te.FontName != "" {
+		t.Fatal("legacy defaults changed")
+	}
+}

@@ -26,6 +26,7 @@ type textHistoryEntry struct {
 	Text          string    `json:"text"`
 	LabelSize     string    `json:"labelSize"`
 	Orientation   string    `json:"orientation"` // Text tab dropdown value
+	FontName      string    `json:"fontName,omitempty"`
 	FitText       bool      `json:"fitText"`
 	FontSize      float64   `json:"fontSize"`
 	Invert        bool      `json:"invert"`

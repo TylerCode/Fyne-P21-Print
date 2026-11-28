@@ -20,6 +20,7 @@ import (
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
+	"nelko-print/internal/fonts"
 	"nelko-print/internal/imaging"
 	"nelko-print/internal/label"
 	"nelko-print/internal/printer"
@@ -88,6 +89,7 @@ type App struct {
 	fontSize      float64 // points, used when fitText is off
 	fitText       bool    // pick the largest size that fits the label
 	textPaddingMM float64 // clear space at the label's sides, in mm
+	textFont      string  // fonts.Regular/Bold/Mono
 
 	// Print history (history.go), set up with the Text tab widgets.
 	currentTextEntry func() textHistoryEntry
@@ -100,6 +102,7 @@ type App struct {
 
 	// Designer mode
 	designDoc    *label.Document
+	sizeSelect   *widget.Select // label size; set when loading a design
 	designCanvas *labelCanvas
 	designProps  *fyne.Container
 
@@ -300,6 +303,7 @@ func (a *App) buildUI() fyne.CanvasObject {
 		}
 	})
 	sizeSelect.SetSelected(a.labelSize.Name)
+	a.sizeSelect = sizeSelect
 
 	// Density is the printer's TSPL DENSITY setting (0-15): how much heat the
 	// print head uses, i.e. how dark the print comes out. The value sits at
@@ -375,6 +379,13 @@ func (a *App) buildUI() fyne.CanvasObject {
 	})
 	orientationSelect.SetSelected("Horizontal")
 
+	// Font (from allan-stampe's fork). Bold reads best on thermal labels.
+	fontSelect := widget.NewSelect(fonts.Names, func(s string) {
+		a.textFont = s
+		a.updateTextPreview()
+	})
+	fontSelect.SetSelected(fonts.Regular)
+
 	textInvertCheck := widget.NewCheck("Invert", func(b bool) {
 		a.textInvert = b
 		a.updateTextPreview()
@@ -427,6 +438,7 @@ func (a *App) buildUI() fyne.CanvasObject {
 
 	textSettings := widget.NewForm(
 		widget.NewFormItem("Orientation", orientationSelect),
+		widget.NewFormItem("Font", fontSelect),
 		widget.NewFormItem("Font Size", fontSizeSlider),
 		widget.NewFormItem("", fitTextCheck),
 		widget.NewFormItem("Side padding", container.NewBorder(nil, nil, nil, paddingLabel, paddingSlider)),
@@ -440,6 +452,7 @@ func (a *App) buildUI() fyne.CanvasObject {
 			Text:          a.textEntry.Text,
 			LabelSize:     a.labelSize.Name,
 			Orientation:   orientationSelect.Selected,
+			FontName:      a.textFont,
 			FitText:       a.fitText,
 			FontSize:      a.fontSize,
 			Invert:        a.textInvert,
@@ -452,6 +465,10 @@ func (a *App) buildUI() fyne.CanvasObject {
 	a.applyTextEntry = func(e textHistoryEntry) {
 		sizeSelect.SetSelected(e.LabelSize)
 		orientationSelect.SetSelected(e.Orientation)
+		if e.FontName == "" {
+			e.FontName = fonts.Regular // entries saved before fonts existed
+		}
+		fontSelect.SetSelected(e.FontName)
 		fontSizeSlider.SetValue(e.FontSize) // unticks "fit"; set it after
 		fitTextCheck.SetChecked(e.FitText)
 		paddingSlider.SetValue(e.PaddingMM)
@@ -1086,6 +1103,7 @@ func (a *App) updateTextPreview() {
 		fontSize = 0 // <= 0 makes the renderer auto-fit
 	}
 	opts := imaging.TextOptions{
+		FontName:      a.textFont,
 		FontSize:      fontSize,
 		Orientation:   a.orientation,
 		Invert:        a.textInvert,

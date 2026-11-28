@@ -21,9 +21,11 @@ type elementDTO struct {
 	Angle int     `json:"angle"`
 
 	// text
-	Text     string  `json:"text,omitempty"`
-	FontSize float64 `json:"fontSize,omitempty"`
-	Invert   bool    `json:"invert,omitempty"`
+	Text      string  `json:"text,omitempty"`
+	FontName  string  `json:"fontName,omitempty"`
+	FontSize  float64 `json:"fontSize,omitempty"`
+	Invert    bool    `json:"invert,omitempty"`
+	Alignment string  `json:"alignment,omitempty"`
 
 	// barcode
 	BarcodeKind int    `json:"barcodeKind,omitempty"`
@@ -39,13 +41,14 @@ type elementDTO struct {
 }
 
 type documentDTO struct {
-	Format   string       `json:"format"`
-	Elements []elementDTO `json:"elements"`
+	Format    string       `json:"format"`
+	LabelSize string       `json:"labelSize,omitempty"`
+	Elements  []elementDTO `json:"elements"`
 }
 
 // MarshalDocument serializes a document to JSON bytes.
 func MarshalDocument(doc *Document) ([]byte, error) {
-	out := documentDTO{Format: fileFormat}
+	out := documentDTO{Format: fileFormat, LabelSize: doc.LabelSize}
 	for _, el := range doc.Elements {
 		b := el.Bounds()
 		d := elementDTO{X: b.X, Y: b.Y, W: b.W, H: b.H, Angle: el.Angle()}
@@ -53,8 +56,10 @@ func MarshalDocument(doc *Document) ([]byte, error) {
 		case *TextElement:
 			d.Type = "text"
 			d.Text = e.Text
+			d.FontName = e.FontName
 			d.FontSize = e.FontSize
 			d.Invert = e.Invert
+			d.Alignment = e.Alignment
 		case *BarcodeElement:
 			d.Type = "barcode"
 			d.BarcodeKind = int(e.Kind)
@@ -89,14 +94,16 @@ func UnmarshalDocument(data []byte) (*Document, error) {
 	if in.Format != fileFormat {
 		return nil, fmt.Errorf("unrecognized file format %q", in.Format)
 	}
-	doc := &Document{}
+	doc := &Document{LabelSize: in.LabelSize}
 	for _, d := range in.Elements {
 		var el Element
 		switch d.Type {
 		case "text":
 			t := NewText(d.Text)
+			t.FontName = d.FontName
 			t.FontSize = d.FontSize
 			t.Invert = d.Invert
+			t.Alignment = d.Alignment
 			el = t
 		case "barcode":
 			el = NewBarcode(BarcodeKind(d.BarcodeKind), d.Data)

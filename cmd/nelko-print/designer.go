@@ -1,9 +1,13 @@
 package main
 
 import (
+	"fmt"
 	"image"
 	"image/png"
 	"io"
+	"math"
+	"strconv"
+	"strings"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
@@ -11,8 +15,10 @@ import (
 	"fyne.io/fyne/v2/storage"
 	"fyne.io/fyne/v2/widget"
 
+	"nelko-print/internal/fonts"
 	"nelko-print/internal/imaging"
 	"nelko-print/internal/label"
+	"nelko-print/internal/tspl"
 )
 
 func (a *App) buildDesignerTab() fyne.CanvasObject {
@@ -102,6 +108,8 @@ func (a *App) designerSave() {
 			return
 		}
 		defer w.Close()
+		// Store the label size so loading the design restores it.
+		a.designDoc.LabelSize = a.labelSize.Name
 		data, merr := label.MarshalDocument(a.designDoc)
 		if merr != nil {
 			dialog.ShowError(merr, a.window)
@@ -131,8 +139,15 @@ func (a *App) designerLoad() {
 			dialog.ShowError(derr, a.window)
 			return
 		}
+		if doc.LabelSize != "" && !knownLabelSize(doc.LabelSize) {
+			dialog.ShowError(fmt.Errorf("this design uses an unsupported label size: %s", doc.LabelSize), a.window)
+			return
+		}
 		a.designDoc = doc
 		a.designCanvas.SetDocument(doc)
+		if doc.LabelSize != "" {
+			a.sizeSelect.SetSelected(doc.LabelSize) // older files keep the current size
+		}
 		a.rebuildDesigner()
 	}, a.window)
 	fd.SetFilter(storage.NewExtensionFileFilter([]string{".nlbl", ".json"}))
@@ -173,9 +188,17 @@ func (a *App) refreshDesignerProps() {
 		fontSlider.OnChanged = func(f float64) { el.FontSize = f; a.designCanvas.Rebuild(); a.renderDesignPreview() }
 		inv := widget.NewCheck("Invert", func(b bool) { el.Invert = b; a.designCanvas.Rebuild(); a.renderDesignPreview() })
 		inv.SetChecked(el.Invert)
+		fontSel := widget.NewSelect(fonts.Names, nil)
+		fontSel.SetSelected(fontOrDefault(el.FontName))
+		fontSel.OnChanged = func(s string) { el.FontName = s; a.designCanvas.Rebuild(); a.renderDesignPreview() }
+		alignSel := widget.NewSelect([]string{label.AlignLeft, label.AlignCenter, label.AlignRight}, nil)
+		alignSel.SetSelected(alignOrDefault(el.Alignment))
+		alignSel.OnChanged = func(s string) { el.Alignment = s; a.designCanvas.Rebuild(); a.renderDesignPreview() }
 		content = widget.NewForm(
 			widget.NewFormItem("Text", entry),
+			widget.NewFormItem("Font", fontSel),
 			widget.NewFormItem("Size", fontSlider),
+			widget.NewFormItem("Align", alignSel),
 			widget.NewFormItem("", inv),
 		)
 	case *label.BarcodeElement:
@@ -229,10 +252,78 @@ func (a *App) refreshDesignerProps() {
 	default:
 		content = widget.NewLabel("No properties")
 	}
-	a.designProps.Objects = []fyne.CanvasObject{content}
+	// Typed-in position and size (from 7DSMeliodas's fork), next to the
+	// element's own properties.
+	a.designProps.Objects = []fyne.CanvasObject{
+		container.NewGridWithColumns(2, content, a.boundsForm(sel)),
+	}
 	a.designProps.Refresh()
 }
 
+// boundsForm edits an element's position and size in label pixels.
+func (a *App) boundsForm(el label.Element) fyne.CanvasObject {
+	field := func(value, min, max float64, set func(r *label.Rect, v float64)) *widget.Entry {
+		return numberEntry(value, min, max, func(v float64) {
+			r := el.Bounds()
+			set(&r, v)
+			el.SetBounds(r)
+			a.designCanvas.Rebuild()
+			a.renderDesignPreview()
+		})
+	}
+	b := el.Bounds()
+	return widget.NewForm(
+		widget.NewFormItem("X (px)", field(b.X, -1000, 1000, func(r *label.Rect, v float64) { r.X = v })),
+		widget.NewFormItem("Y (px)", field(b.Y, -1000, 1000, func(r *label.Rect, v float64) { r.Y = v })),
+		widget.NewFormItem("Width", field(b.W, 8, 1200, func(r *label.Rect, v float64) { r.W = v })),
+		widget.NewFormItem("Height", field(b.H, 8, 1200, func(r *label.Rect, v float64) { r.H = v })),
+	)
+}
+
+// numberEntry is a text field for a number in [min, max] (from
+// 7DSMeliodas's fork). Incomplete or invalid input stays visible and is
+// flagged, but is not applied.
+func numberEntry(value, min, max float64, apply func(float64)) *widget.Entry {
+	e := widget.NewEntry()
+	e.SetText(strconv.FormatFloat(math.Round(value*10)/10, 'f', -1, 64))
+	parse := func(s string) (float64, error) {
+		v, err := strconv.ParseFloat(strings.ReplaceAll(strings.TrimSpace(s), ",", "."), 64)
+		if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v < min || v > max {
+			return 0, fmt.Errorf("enter a number between %g and %g", min, max)
+		}
+		return v, nil
+	}
+	e.Validator = func(s string) error { _, err := parse(s); return err }
+	e.OnChanged = func(s string) {
+		if v, err := parse(s); err == nil {
+			apply(v)
+		}
+	}
+	return e
+}
+
+func knownLabelSize(name string) bool {
+	for _, s := range tspl.AllSizes {
+		if s.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+func fontOrDefault(name string) string {
+	if name == "" {
+		return fonts.Regular
+	}
+	return name
+}
+
+func alignOrDefault(a string) string {
+	if a == label.AlignLeft || a == label.AlignRight {
+		return a
+	}
+	return label.AlignCenter
+}
 func barcodeKindName(k label.BarcodeKind) string {
 	switch k {
 	case label.QR:

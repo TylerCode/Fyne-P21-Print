@@ -9,17 +9,26 @@ import (
 	"github.com/golang/freetype"
 	"github.com/golang/freetype/truetype"
 	"golang.org/x/image/font"
-	"golang.org/x/image/font/gofont/goregular"
 
+	"nelko-print/internal/fonts"
 	"nelko-print/internal/imaging"
 )
 
 type TextElement struct {
 	Base
-	Text     string
-	FontSize float64
-	Invert   bool
+	Text      string
+	FontName  string // fonts.Regular/Bold/Mono; "" = Regular
+	FontSize  float64
+	Invert    bool
+	Alignment string // AlignLeft, AlignCenter or AlignRight; "" = center
 }
+
+// Text alignment inside a text element's box (from 7DSMeliodas's fork).
+const (
+	AlignLeft   = "Left"
+	AlignCenter = "Center"
+	AlignRight  = "Right"
+)
 
 func NewText(text string) *TextElement {
 	return &TextElement{
@@ -47,7 +56,7 @@ func (t *TextElement) Raster(scale float64) image.Image {
 		return RenderRotated(img, t.A)
 	}
 
-	f, err := truetype.Parse(goregular.TTF)
+	f, err := fonts.Get(t.FontName)
 	if err != nil {
 		return RenderRotated(img, t.A)
 	}
@@ -73,6 +82,12 @@ func (t *TextElement) Raster(scale float64) image.Image {
 	for _, line := range lines {
 		lw := imaging.MeasureString(face, line)
 		x := (w - lw) / 2
+		switch t.Alignment {
+		case AlignLeft:
+			x = 1
+		case AlignRight:
+			x = w - lw - 1
+		}
 		if x < 0 {
 			x = 0
 		}

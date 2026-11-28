@@ -10,8 +10,9 @@ import (
 	"github.com/golang/freetype"
 	"github.com/golang/freetype/truetype"
 	"golang.org/x/image/font"
-	"golang.org/x/image/font/gofont/goregular"
 	"golang.org/x/image/math/fixed"
+
+	"nelko-print/internal/fonts"
 )
 
 type Orientation int
@@ -23,6 +24,7 @@ const (
 
 // TextOptions configures text rendering
 type TextOptions struct {
+	FontName      string  // fonts.Regular, fonts.Bold or fonts.Mono ("" = Regular)
 	FontSize      float64 // points; <= 0 picks the largest size that fits
 	Orientation   Orientation
 	Invert        bool // White text on black background
@@ -55,7 +57,7 @@ func RenderText(text string, width, height int, fontSize float64, orientation Or
 // text block is centered on its ink (not its line boxes), so auto-fitted text
 // sits visually centered and uses the whole label.
 func RenderTextWithOptions(text string, width, height int, opts TextOptions) (image.Image, error) {
-	f, err := truetype.Parse(goregular.TTF)
+	f, err := fonts.Get(opts.FontName)
 	if err != nil {
 		return nil, err
 	}

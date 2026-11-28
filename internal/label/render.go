@@ -9,7 +9,10 @@ import (
 )
 
 type Document struct {
-	Elements []Element
+	// LabelSize is the tspl.LabelSize name the design was saved with
+	// ("" in files saved before it was recorded).
+	LabelSize string
+	Elements  []Element
 }
 
 // Place returns el's raster plus the scaled top-left at which to draw it so
