@@ -500,10 +500,10 @@ func (a *App) buildUI() fyne.CanvasObject {
 	// === TABS ===
 	designerTab := container.NewTabItem("Designer", a.buildDesignerTab())
 	tabs := container.NewAppTabs(
+		designerTab, // leftmost and selected at start, like the official app
 		container.NewTabItem("Image", imageTab),
 		container.NewTabItem("Text", textTab),
 		container.NewTabItem("Cable", a.buildCableTab()),
-		designerTab,
 	)
 	tabs.OnSelected = func(ti *container.TabItem) {
 		a.activeTab = ti.Text
