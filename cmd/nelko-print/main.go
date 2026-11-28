@@ -757,9 +757,12 @@ func (a *App) scanBLEDevices(autoConnect bool) {
 		a.bleDeviceSelect.Refresh()
 		a.statusLabel.SetText("Allow Bluetooth access in the macOS prompt to find printers")
 	}); err != nil {
-		a.bleDeviceSelect.PlaceHolder = "Bluetooth LE: access not allowed"
+		a.bleDeviceSelect.PlaceHolder = "Bluetooth LE: access not allowed, tap to fix"
 		a.bleDeviceSelect.Refresh()
 		a.statusLabel.SetText(err.Error())
+		if !autoConnect { // a scan the user asked for: offer to ask again
+			a.showBLEDeniedDialog()
+		}
 		return
 	}
 
@@ -802,6 +805,31 @@ func (a *App) scanBLEDevices(autoConnect bool) {
 	if autoConnect && selected >= 0 && a.printer == nil {
 		a.connectBLEDevice(devices[selected], false)
 	}
+}
+
+// showBLEDeniedDialog explains that Bluetooth access was declined and
+// offers to show the macOS prompt again (it never reappears by itself).
+func (a *App) showBLEDeniedDialog() {
+	msg := widget.NewLabel("Bluetooth access for this app was declined, so it can't search for printers over Bluetooth LE. Ask again to show the macOS prompt once more.")
+	msg.Wrapping = fyne.TextWrapWord
+	content := container.NewVBox(msg)
+	if printer.BLEPrivacySettingsURL != "" {
+		content.Add(widget.NewHyperlink("Open Bluetooth privacy settings", parseURL(printer.BLEPrivacySettingsURL)))
+	}
+	d := dialog.NewCustomConfirm("Bluetooth access declined", "Ask again", "Cancel", content, func(ok bool) {
+		if !ok {
+			return
+		}
+		go func() {
+			if err := printer.AskBLEPermissionAgain(); err != nil {
+				dialog.ShowError(err, a.window)
+				return
+			}
+			a.scanBLEDevices(false) // waits for the answer, then scans
+		}()
+	}, a.window)
+	d.Resize(fyne.NewSize(420, 0))
+	d.Show()
 }
 
 func (a *App) connectBLE() {
