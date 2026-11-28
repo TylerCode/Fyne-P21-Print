@@ -10,6 +10,7 @@ import (
 	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/storage"
 
+	"nelko-print/internal/imaging"
 	"nelko-print/internal/nativedialog"
 )
 
@@ -100,4 +101,4 @@ func dotted(exts []string) []string {
 }
 
 // imageExts are the image formats the app can load.
-var imageExts = []string{"png", "jpg", "jpeg", "gif", "bmp", "webp"}
+var imageExts = imaging.ImageExts

@@ -110,7 +110,7 @@ func (a *App) rebuildDesigner() {
 
 func (a *App) designerLoadImage() {
 	a.openFile("Add image", imageExts, func(r io.Reader) error {
-		img, _, err := image.Decode(r)
+		img, err := imaging.Decode(r)
 		if err != nil {
 			return err
 		}

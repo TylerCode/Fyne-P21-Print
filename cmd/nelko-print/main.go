@@ -947,7 +947,7 @@ func (a *App) showBattery(b printer.Battery) {
 
 func (a *App) loadImage() {
 	a.openFile("Load image", imageExts, func(r io.Reader) error {
-		img, _, err := image.Decode(r)
+		img, err := imaging.Decode(r)
 		if err != nil {
 			return err
 		}

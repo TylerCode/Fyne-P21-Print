@@ -3,13 +3,7 @@ package imaging
 import (
 	"image"
 	"image/color"
-	_ "image/gif"
-	_ "image/jpeg"
-	_ "image/png"
 	"os"
-
-	_ "golang.org/x/image/bmp"
-	_ "golang.org/x/image/webp"
 )
 
 // LoadImage loads an image from file
@@ -20,8 +14,7 @@ func LoadImage(path string) (image.Image, error) {
 	}
 	defer f.Close()
 
-	img, _, err := image.Decode(f)
-	return img, err
+	return Decode(f)
 }
 
 // ToMonochrome converts an image to 1-bit monochrome bitmap
@@ -68,9 +61,12 @@ func ToMonochrome(img image.Image, width, height int, threshold uint8, invert bo
 
 // rgbToGray converts a color to grayscale value
 func rgbToGray(c color.Color) uint8 {
-	r, g, b, _ := c.RGBA()
-	// Standard luminance formula, values are 16-bit so divide by 256
-	gray := (0.299*float64(r) + 0.587*float64(g) + 0.114*float64(b)) / 256
+	r, g, b, a := c.RGBA()
+	// Composite onto white paper: RGBA() is premultiplied, so transparent
+	// pixels would otherwise read as black.
+	bg := float64(0xffff - a)
+	// Standard luminance formula, values are 16-bit so divide by 257
+	gray := (0.299*(float64(r)+bg) + 0.587*(float64(g)+bg) + 0.114*(float64(b)+bg)) / 257
 	return uint8(gray)
 }
 

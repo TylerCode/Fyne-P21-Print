@@ -22,9 +22,14 @@ func NewImage(src image.Image) *ImageElement {
 	}
 }
 
+// gray is the pixel's lightness as printed on white paper: transparent parts
+// of a PNG are paper, not black. RGBA() is premultiplied, so a fully
+// transparent pixel reads as (0,0,0) unless the missing alpha is added back
+// as white.
 func gray(c color.Color) uint8 {
-	r, g, b, _ := c.RGBA()
-	return uint8((0.299*float64(r) + 0.587*float64(g) + 0.114*float64(b)) / 256)
+	r, g, b, a := c.RGBA()
+	bg := float64(0xffff - a)
+	return uint8((0.299*(float64(r)+bg) + 0.587*(float64(g)+bg) + 0.114*(float64(b)+bg)) / 257)
 }
 
 func (e *ImageElement) Raster(scale float64) image.Image {
