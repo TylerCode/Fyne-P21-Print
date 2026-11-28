@@ -117,10 +117,14 @@ type App struct {
 }
 
 func main() {
+	// Any argument means command-line mode (cli.go); none opens the app.
+	if args := os.Args[1:]; isCLI(args) {
+		os.Exit(runCLI(args, os.Stdout, os.Stderr))
+	}
 	useNotoEmojiInUI() // before any widget draws text
 	// A fixed ID (same as the macOS bundle ID) gives the app persistent
 	// preferences, used to remember the last BLE printer.
-	a := app.NewWithID("io.github.fyne-p21-print")
+	a := app.NewWithID(appID)
 	a.SetIcon(fyne.NewStaticResource("icon.png", appIcon))
 	w := a.NewWindow(fmt.Sprintf("%s v%s", AppName, AppVersion))
 	w.Resize(fyne.NewSize(720, 660))

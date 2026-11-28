@@ -24,6 +24,7 @@ Merged so far:
 | [7DSMeliodas](https://github.com/7DSMeliodas/Fyne-P21-Print) | Designer text alignment, label size saved in designs, typed-in position and size |
 | [zhouxule](https://github.com/zhouxule/Fyne-P21-Print) | Idea: turn landscape images to fill the label |
 | [xXJohnConstantinexX](https://github.com/xXJohnConstantinexX/Fyne-P21-Print) | Emoji in labels, using the Noto Emoji font |
+| [cruftex's request](https://github.com/TylerCode/Fyne-P21-Print/issues/9) | Command-line printing |
 | this fork | Manual font size alongside auto-fit, side padding, print history, label-icon picker, auto-reconnect over Bluetooth LE, macOS app bundle |
 
 The printer protocol comes from the reverse engineering work in
@@ -70,6 +71,28 @@ signing certificate from your keychain:
 
 > Always start the app as **Nelko P21 Print.app**. Bluetooth LE doesn't work
 > if you run the bare `nelko-print` binary: macOS stops it on the first scan.
+
+## Command line
+
+Any argument starts command-line mode instead of the window, so labels can
+be printed from scripts:
+
+```bash
+nelko-print --template small --text "Hello World!"   # a saved label from the Label library
+nelko-print --text "Kitchen" --font Bold --copies 2
+nelko-print --design shelf.nlbl                       # a Designer file
+nelko-print --image logo.png --printer /dev/cu.P21    # a specific serial port
+nelko-print --text "Test" --output test.png           # render only, no printer
+nelko-print --list-templates
+nelko-print --list-printers
+```
+
+By default it prints to the Bluetooth LE printer the app last connected to
+(or the first one it finds). Run `nelko-print --help` for all options.
+
+On macOS the binary is inside the app; link it into your `PATH` once:
+`ln -s "$HOME/Applications/Nelko P21 Print.app/Contents/MacOS/nelko-print" /usr/local/bin/nelko-print`.
+macOS asks once for Bluetooth access for Nelko P21 Print.
 
 ## Install on Linux
 
