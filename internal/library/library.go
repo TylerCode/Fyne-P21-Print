@@ -45,6 +45,9 @@ type CableLabel struct {
 	Flag       bool    `json:"flag"` // flag style; false = wrap around
 	DiameterMM float64 `json:"diameterMM"`
 	Invert     bool    `json:"invert"`
+	// Orientation is "Horizontal" (along the label), "Vertical" (across
+	// the tape) or "" to rotate automatically.
+	Orientation string `json:"orientation,omitempty"`
 }
 
 // TextLabel is a Text tab label and its settings.
@@ -274,7 +277,15 @@ func (c CableLabel) Options(size tspl.LabelSize) imaging.CableLabel {
 	if c.Flag {
 		mode = imaging.CableFlag
 	}
-	return imaging.CableLabel{Text: c.Text, Mode: mode, DiameterMM: c.DiameterMM, LabelLenMM: size.Height, Invert: c.Invert}
+	dir := imaging.CableTextAuto
+	switch c.Orientation {
+	case "Horizontal":
+		dir = imaging.CableTextAlong
+	case "Vertical":
+		dir = imaging.CableTextAcross
+	}
+	return imaging.CableLabel{Text: c.Text, Mode: mode, DiameterMM: c.DiameterMM, LabelLenMM: size.Height,
+		Invert: c.Invert, TextDir: dir}
 }
 
 // NewImageLabel stores img (already fitted to the label) for an image item.

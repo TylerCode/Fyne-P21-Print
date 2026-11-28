@@ -27,3 +27,47 @@ func TestCableFlagTooThick(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// On a 40 mm label, a 6 mm cable leaves 8 mm of printable tab: too short for
+// "Wohnzimmer" along the label, so the text turns across the tape, where it
+// fits whole and larger.
+func TestCableFlagTurnsTextWhenRoomier(t *testing.T) {
+	const text = "Wohnzimmer rechts (2)"
+	if got := flagOrientation(text, "", 96, 65); got != Horizontal {
+		t.Errorf("orientation %v, want Horizontal (across)", got)
+	}
+	_, info, err := RenderCableLabel(CableLabel{Text: text, Mode: CableFlag, DiameterMM: 6, LabelLenMM: 40}, 96, 284)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(info, "across") {
+		t.Errorf("info %q should say the text runs across", info)
+	}
+	// A long tab keeps the usual direction along the label.
+	if got := flagOrientation("Hi", "", 96, 400); got != Vertical {
+		t.Errorf("long tab: orientation %v, want Vertical (along)", got)
+	}
+}
+
+// A chosen direction overrides auto-rotate, for flags and wraps alike.
+func TestCableTextDirection(t *testing.T) {
+	auto := func() Orientation { return Horizontal }
+	if got := CableTextAlong.orientation(auto); got != Vertical {
+		t.Errorf("along: %v, want Vertical (imaging runs Vertical along the label)", got)
+	}
+	if got := CableTextAcross.orientation(func() Orientation { return Vertical }); got != Horizontal {
+		t.Errorf("across: %v, want Horizontal", got)
+	}
+	if got := CableTextAuto.orientation(auto); got != Horizontal {
+		t.Errorf("auto: %v, want what auto picks", got)
+	}
+	// Forced along on the tight flag: no "across" note in the summary.
+	_, info, err := RenderCableLabel(CableLabel{Text: "Wohnzimmer rechts (2)", Mode: CableFlag, DiameterMM: 6,
+		LabelLenMM: 40, TextDir: CableTextAlong}, 96, 284)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(info, "across") {
+		t.Errorf("info %q mentions across, but along was chosen", info)
+	}
+}

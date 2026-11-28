@@ -37,7 +37,8 @@ The printer protocol comes from the reverse engineering work in
   padding and a history of printed labels; lines break at spaces, "-" and "/"
 - **Emoji** in text (🏠 ⚡ 📦 …): type them or pick one from the label-icon button
 - **Image labels** from PNG, JPG, GIF, BMP or WebP, with threshold and invert
-- **Cable labels** that wrap around or flag off a cable
+- **Cable labels** that wrap around or flag off a cable; a flag turns its text
+  across the tab when it fits larger there
 - **Designer**: place text, images, barcodes (QR, Aztec, DataMatrix, Code128)
   and shapes freely; save/load `.nlbl` files and export PNG
 - **Bluetooth LE or classic Bluetooth**, battery level, copies, print density

@@ -37,6 +37,30 @@ type CableLabel struct {
 	DiameterMM float64
 	LabelLenMM float64
 	Invert     bool
+	TextDir    CableTextDir
+}
+
+// CableTextDir is the direction of a cable label's text.
+type CableTextDir int
+
+const (
+	// CableTextAuto: a flag takes whichever direction fits the text larger
+	// (see flagOrientation); a wrap label runs across the tape, along the
+	// cable.
+	CableTextAuto   CableTextDir = iota
+	CableTextAlong               // along the label, like the Text tab's Horizontal
+	CableTextAcross              // across the tape, like the Text tab's Vertical
+)
+
+// orientation is the text Orientation for dir, or auto if dir is Auto.
+func (dir CableTextDir) orientation(auto func() Orientation) Orientation {
+	switch dir {
+	case CableTextAlong:
+		return Vertical // imaging's Vertical runs along the label
+	case CableTextAcross:
+		return Horizontal
+	}
+	return auto()
 }
 
 // RenderCableLabel renders the label at print resolution (width dots across
@@ -71,8 +95,10 @@ func RenderCableLabel(c CableLabel, width, height int) (image.Image, string, err
 			return max(0, min(height, int(math.Round((mm-offsetMM)*dotsPerMM))))
 		}
 		regions := [][2]int{{row(0), row(flagMM)}, {row(c.LabelLenMM - flagMM), row(c.LabelLenMM)}}
+		opts.Orientation = c.TextDir.orientation(func() Orientation {
+			return flagOrientation(c.Text, opts.FontName, width, regions[0][1]-regions[0][0])
+		})
 		for _, r := range regions {
-			opts.Orientation = Vertical // along the label, like the Text tab
 			cell, err := RenderTextWithOptions(c.Text, width, r[1]-r[0], opts)
 			if err != nil {
 				return nil, "", err
@@ -88,14 +114,20 @@ func RenderCableLabel(c CableLabel, width, height int) (image.Image, string, err
 				}
 			}
 		}
-		return img, fmt.Sprintf("Flag: %.1f mm tab, %.1f mm wraps the %g mm cable. Fold at the edge marks.",
-			flagMM, circ+flagSlackMM, c.DiameterMM), nil
+		across := ""
+		if c.TextDir == CableTextAuto && opts.Orientation == Horizontal {
+			across = " Text runs across the tab, where it fits larger."
+		}
+		return img, fmt.Sprintf("Flag: %.1f mm tab, %.1f mm wraps the %g mm cable. Fold at the edge marks.%s",
+			flagMM, circ+flagSlackMM, c.DiameterMM, across), nil
 
 	default:
 		pitchMM := math.Max(minWrapPitchMM, math.Min(circ/wrapCopiesAround, printLenMM))
 		pitch := int(math.Round(pitchMM * dotsPerMM))
 		n := max(1, height/pitch)
-		opts.Orientation = Horizontal // across the tape = along the cable
+		opts.Orientation = c.TextDir.orientation(func() Orientation {
+			return Horizontal // across the tape = along the cable
+		})
 		cell, err := RenderTextWithOptions(c.Text, width, pitch, opts)
 		if err != nil {
 			return nil, "", err
@@ -109,4 +141,13 @@ func RenderCableLabel(c CableLabel, width, height int) (image.Image, string, err
 		return img, fmt.Sprintf("Wrap: goes %.1f× around a %g mm cable, text every %.1f mm (%.1f× around).",
 			c.LabelLenMM/circ, c.DiameterMM, pitchMM, around), nil
 	}
+}
+
+// flagOrientation picks the text direction for a flag tab of w dots across
+// the tape by h dots along it. Text runs along the label, like the Text tab,
+// unless running across the tape keeps whole words where along can't, or
+// fits a larger size. The printable part of a tab is often short (the print
+// area starts about 2 mm into the label), so across can be much roomier.
+func flagOrientation(text, fontName string, w, h int) Orientation {
+	return AutoOrientation(text, w, h, TextOptions{FontName: fontName, WordBreakOnly: true})
 }

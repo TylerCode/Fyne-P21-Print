@@ -83,10 +83,8 @@ func (a *App) currentLibraryItem(name string) (library.Item, error) {
 		}
 		return library.Item{Name: name, Kind: library.KindImage, LabelSize: a.labelSize.Name, Image: il}, nil
 	case "Cable":
-		c := a.cable
-		return library.Item{Name: name, Kind: library.KindCable, LabelSize: a.labelSize.Name, Cable: &library.CableLabel{
-			Text: c.entry.Text, Flag: c.mode == imaging.CableFlag, DiameterMM: c.diameterMM, Invert: c.invert,
-		}}, nil
+		l := a.cable.label()
+		return library.Item{Name: name, Kind: library.KindCable, LabelSize: a.labelSize.Name, Cable: &l}, nil
 	}
 	return library.Item{}, fmt.Errorf("labels from the %s tab can't be saved", a.activeTab)
 }

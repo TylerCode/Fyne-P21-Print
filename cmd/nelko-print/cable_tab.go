@@ -34,7 +34,12 @@ type cableTab struct {
 	mode       imaging.CableMode
 	diameterMM float64
 	invert     bool
+	// orientation is "Horizontal", "Vertical" or "" (auto-rotate), as in
+	// library.CableLabel.
+	orientation string
 }
+
+const cableAutoRotate = "Auto-rotate"
 
 func (a *App) buildCableTab() fyne.CanvasObject {
 	c := &a.cable
@@ -91,6 +96,17 @@ func (a *App) buildCableTab() fyne.CanvasObject {
 	mode.Required = true
 	mode.SetSelected("Wrap")
 
+	// Auto-rotate turns a flag's text across the tape when it fits larger
+	// there; Horizontal runs along the label, Vertical across the tape.
+	orientation := widget.NewSelect([]string{cableAutoRotate, "Horizontal", "Vertical"}, func(s string) {
+		c.orientation = s
+		if s == cableAutoRotate {
+			c.orientation = ""
+		}
+		a.updateCablePreview()
+	})
+	orientation.SetSelected(cableAutoRotate)
+
 	invert := widget.NewCheck("Invert", func(b bool) {
 		c.invert = b
 		a.updateCablePreview()
@@ -114,6 +130,11 @@ func (a *App) buildCableTab() fyne.CanvasObject {
 		} else {
 			mode.SetSelected("Wrap")
 		}
+		if l.Orientation == "" {
+			orientation.SetSelected(cableAutoRotate)
+		} else {
+			orientation.SetSelected(l.Orientation)
+		}
 		invert.SetChecked(l.Invert)
 		c.entry.SetText(l.Text)
 	}
@@ -124,6 +145,7 @@ func (a *App) buildCableTab() fyne.CanvasObject {
 	form := widget.NewForm(
 		widget.NewFormItem("Cable", container.NewVBox(cableType, diameter)),
 		widget.NewFormItem("Style", mode),
+		widget.NewFormItem("Orientation", orientation),
 		widget.NewFormItem("", invert),
 	)
 	return container.NewVBox(c.entry, form, c.info)
@@ -140,13 +162,7 @@ func (a *App) updateCablePreview() {
 		c.info.SetText("Wrap: text repeats around the cable. Flag: the ends stick together as a tab.")
 		return
 	}
-	img, info, err := imaging.RenderCableLabel(imaging.CableLabel{
-		Text:       c.entry.Text,
-		Mode:       c.mode,
-		DiameterMM: c.diameterMM,
-		LabelLenMM: a.labelSize.Height,
-		Invert:     c.invert,
-	}, a.labelSize.PixelW, a.labelSize.PixelH)
+	img, info, err := imaging.RenderCableLabel(c.label().Options(a.labelSize), a.labelSize.PixelW, a.labelSize.PixelH)
 	if err != nil {
 		a.sourceImg = nil
 		a.clearPreview()
@@ -158,5 +174,13 @@ func (a *App) updateCablePreview() {
 	a.updatePreview()
 	if a.currentPrinter() != nil {
 		a.printBtn.Enable()
+	}
+}
+
+// label is the Cable tab's current label and settings.
+func (c *cableTab) label() library.CableLabel {
+	return library.CableLabel{
+		Text: c.entry.Text, Flag: c.mode == imaging.CableFlag, DiameterMM: c.diameterMM,
+		Invert: c.invert, Orientation: c.orientation,
 	}
 }
