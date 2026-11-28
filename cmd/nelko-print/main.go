@@ -76,6 +76,8 @@ type App struct {
 	// Text mode
 	textEntry     *widget.Entry
 	orientation   imaging.Orientation
+	fontSize      float64 // points, used when fitText is off
+	fitText       bool    // pick the largest size that fits the label
 	textInvert    bool
 	wordBreakOnly bool
 
@@ -106,6 +108,8 @@ func main() {
 		copies:        1,
 		invert:        false,
 		orientation:   imaging.Vertical, // "Horizontal" in the UI, see textOrientation
+		fontSize:      24,
+		fitText:       true,
 		textInvert:    false,
 		wordBreakOnly: true,
 		designDoc:     &label.Document{},
@@ -305,8 +309,31 @@ func (a *App) buildUI() fyne.CanvasObject {
 	})
 	wordBreakCheck.SetChecked(a.wordBreakOnly)
 
+	// When checked, the slider is ignored and the largest size that fits
+	// the label is used instead.
+	fitTextCheck := widget.NewCheck("Fit text size to label", func(b bool) {
+		a.fitText = b
+		a.updateTextPreview()
+	})
+	fitTextCheck.SetChecked(a.fitText)
+
+	// Fyne 2.4 sliders cannot be disabled, so moving the slider is taken as
+	// choosing a manual size and unticks "fit".
+	fontSizeSlider := widget.NewSlider(4, 72)
+	fontSizeSlider.Value = a.fontSize
+	fontSizeSlider.OnChanged = func(f float64) {
+		a.fontSize = f
+		if a.fitText {
+			fitTextCheck.SetChecked(false) // re-renders via its callback
+			return
+		}
+		a.updateTextPreview()
+	}
+
 	textSettings := widget.NewForm(
 		widget.NewFormItem("Orientation", orientationSelect),
+		widget.NewFormItem("Font Size", fontSizeSlider),
+		widget.NewFormItem("", fitTextCheck),
 		widget.NewFormItem("", textInvertCheck),
 		widget.NewFormItem("", wordBreakCheck),
 	)
@@ -314,7 +341,6 @@ func (a *App) buildUI() fyne.CanvasObject {
 	textTab := container.NewVBox(
 		a.textEntry,
 		textSettings,
-		widget.NewLabel("Text is sized automatically to fill the label."),
 	)
 
 	// === TABS ===
@@ -804,8 +830,12 @@ func (a *App) updateTextPreview() {
 		return
 	}
 
+	fontSize := a.fontSize
+	if a.fitText {
+		fontSize = 0 // <= 0 makes the renderer auto-fit
+	}
 	opts := imaging.TextOptions{
-		FontSize:      0, // auto-fit
+		FontSize:      fontSize,
 		Orientation:   a.orientation,
 		Invert:        a.textInvert,
 		WordBreakOnly: a.wordBreakOnly,
