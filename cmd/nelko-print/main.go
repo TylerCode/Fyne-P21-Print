@@ -527,9 +527,7 @@ func (a *App) buildUI() fyne.CanvasObject {
 		printerHeader,
 		bleRow,
 		btRow,
-		widget.NewAccordion(
-			widget.NewAccordionItem("Manual serial port", advancedContent),
-		),
+		disclosure("Manual serial port", advancedContent),
 		widget.NewSeparator(),
 		// Label section: settings for what is printed.
 		sectionHeading("Label"),
