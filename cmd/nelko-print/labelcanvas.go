@@ -102,6 +102,26 @@ func (c *labelCanvas) Add(el label.Element) {
 	c.fire()
 }
 
+// DuplicateSelected adds a copy of the selected element, offset slightly so
+// it is visible, and selects it (from 7DSMeliodas's fork, for all types).
+func (c *labelCanvas) DuplicateSelected() {
+	if c.selected == nil {
+		return
+	}
+	el := label.Clone(c.selected)
+	if el == nil {
+		return
+	}
+	b := el.Bounds()
+	b.X += 8
+	b.Y += 8
+	el.SetBounds(b)
+	c.doc.Elements = append(c.doc.Elements, el)
+	c.selected = el
+	c.Rebuild()
+	c.fire()
+}
+
 func (c *labelCanvas) DeleteSelected() {
 	if c.selected == nil {
 		return

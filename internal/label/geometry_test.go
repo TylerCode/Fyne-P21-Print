@@ -42,3 +42,19 @@ func TestScaleNearest(t *testing.T) {
 		t.Errorf("scaled pixel = r%d a%d, want black opaque", r, a)
 	}
 }
+
+func TestCloneIsIndependent(t *testing.T) {
+	orig := NewText("Kitchen")
+	orig.SetBounds(Rect{1, 2, 30, 40})
+	c := Clone(orig).(*TextElement)
+	c.Text = "Garage"
+	c.SetBounds(Rect{5, 5, 5, 5})
+	if orig.Text != "Kitchen" || orig.Bounds() != (Rect{1, 2, 30, 40}) {
+		t.Fatalf("clone changed the original: %+v", orig)
+	}
+	for _, el := range []Element{NewShape(Line), NewBarcode(QR, "x")} {
+		if Clone(el) == el || Clone(el) == nil {
+			t.Errorf("Clone(%T) did not return a new element", el)
+		}
+	}
+}

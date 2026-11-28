@@ -11,6 +11,7 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
 	"nelko-print/internal/fonts"
@@ -55,7 +56,10 @@ func (a *App) buildDesignerTab() fyne.CanvasObject {
 	loadBtn := widget.NewButton("Load", func() { a.designerLoad() })
 	exportBtn := widget.NewButton("Export PNG", func() { a.designerExportPNG() })
 
-	toolbar := container.NewHBox(addText, addImage, addBarcode, addShape, delBtn,
+	dupBtn := widget.NewButtonWithIcon("", theme.ContentCopyIcon(), func() {
+		a.designCanvas.DuplicateSelected()
+	})
+	toolbar := container.NewHBox(addText, addImage, addBarcode, addShape, dupBtn, delBtn,
 		widget.NewSeparator(), saveBtn, loadBtn, exportBtn)
 
 	return container.NewBorder(
@@ -152,7 +156,15 @@ func (a *App) designerExportPNG() {
 func (a *App) refreshDesignerProps() {
 	sel := a.designCanvas.Selected()
 	if sel == nil {
-		a.designProps.Objects = []fyne.CanvasObject{widget.NewLabel("Select an element to edit")}
+		hint := widget.NewLabel("Select an element to edit")
+		if len(a.designDoc.Elements) > 0 {
+			a.designProps.Objects = []fyne.CanvasObject{
+				container.NewBorder(nil, nil, hint, nil, a.elementSelector(nil)),
+			}
+			a.designProps.Refresh()
+			return
+		}
+		a.designProps.Objects = []fyne.CanvasObject{hint}
 		a.designProps.Refresh()
 		return
 	}
@@ -252,11 +264,35 @@ func (a *App) boundsForm(el label.Element) fyne.CanvasObject {
 	}
 	b := el.Bounds()
 	return widget.NewForm(
+		widget.NewFormItem("Element", a.elementSelector(el)),
 		widget.NewFormItem("X (px)", field(b.X, -1000, 1000, func(r *label.Rect, v float64) { r.X = v })),
 		widget.NewFormItem("Y (px)", field(b.Y, -1000, 1000, func(r *label.Rect, v float64) { r.Y = v })),
 		widget.NewFormItem("Width", field(b.W, 8, 1200, func(r *label.Rect, v float64) { r.W = v })),
 		widget.NewFormItem("Height", field(b.H, 8, 1200, func(r *label.Rect, v float64) { r.H = v })),
 	)
+}
+
+// elementSelector lists all elements, so ones hidden under others can be
+// selected (from 7DSMeliodas's fork). sel is preselected (nil for none).
+func (a *App) elementSelector(sel label.Element) *widget.Select {
+	els := a.designDoc.Elements
+	options := make([]string, len(els))
+	for i, el := range els {
+		options[i] = fmt.Sprintf("%d · %s", i+1, label.Describe(el))
+	}
+	s := widget.NewSelect(options, nil)
+	s.PlaceHolder = "Choose an element"
+	for i, el := range els {
+		if el == sel {
+			s.SetSelected(options[i])
+		}
+	}
+	s.OnChanged = func(_ string) {
+		if i := s.SelectedIndex(); i >= 0 && i < len(els) {
+			a.designCanvas.selectElement(els[i])
+		}
+	}
+	return s
 }
 
 // numberEntry is a text field for a number in [min, max] (from
