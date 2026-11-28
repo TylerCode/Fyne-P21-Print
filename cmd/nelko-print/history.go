@@ -9,6 +9,7 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
+	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 )
@@ -94,6 +95,7 @@ func (a *App) showTextHistory() {
 
 	empty := widget.NewLabel("No text labels printed yet. Labels you print from the Text tab appear here.")
 	empty.Wrapping = fyne.TextWrapWord
+	empty.Alignment = fyne.TextAlignCenter
 
 	var lst *widget.List
 	lst = widget.NewList(
@@ -132,7 +134,11 @@ func (a *App) showTextHistory() {
 		empty.Hide()
 	}
 
-	d = dialog.NewCustom("Print history", "Close", container.NewStack(lst, container.NewCenter(empty)), a.window)
+	// The empty message must get the full width: a wrapping label inside
+	// container.NewCenter is squeezed to its narrowest size and wraps after
+	// every letter. Spacers center it vertically instead.
+	emptyBox := container.NewVBox(layout.NewSpacer(), empty, layout.NewSpacer())
+	d = dialog.NewCustom("Print history", "Close", container.NewStack(lst, emptyBox), a.window)
 	d.Resize(fyne.NewSize(520, 420))
 	d.Show()
 }

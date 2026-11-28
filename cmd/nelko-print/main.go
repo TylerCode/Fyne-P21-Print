@@ -119,7 +119,7 @@ func main() {
 		fyneApp:       a,
 		window:        w,
 		labelSize:     tspl.Label14x40,
-		density:       10,
+		density:       defaultDensity,
 		threshold:     128,
 		copies:        1,
 		invert:        false,
@@ -174,6 +174,9 @@ const (
 	defaultTextPaddingMM = 1.0
 )
 
+// defaultDensity is the print density the app starts with (TSPL DENSITY 0-15).
+const defaultDensity = 10
+
 // setupHowToURL is the pairing/connection how-to in the original project.
 const setupHowToURL = "https://github.com/TylerCode/Fyne-P21-Print#usage"
 
@@ -196,14 +199,18 @@ func (a *App) buildUI() fyne.CanvasObject {
 	a.statusLabel = widget.NewLabel("Not connected")
 	a.batteryLabel = widget.NewLabel("")
 
-	// === BLUETOOTH CONNECTION SECTION ===
-	// (i) opens the original project's how-to for pairing and connecting.
+	// === PRINTER SECTION ===
+	// One header for both connection rows; (i) at its right edge opens the
+	// original project's how-to for pairing and connecting.
 	btHelpBtn := widget.NewButtonWithIcon("", theme.InfoIcon(), func() {
 		_ = a.fyneApp.OpenURL(parseURL(setupHowToURL))
 	})
 	btHelpBtn.Importance = widget.LowImportance
-	btLabel := container.NewHBox(widget.NewLabel("Bluetooth Printer:"), btHelpBtn)
+	printerHeader := container.NewBorder(nil, nil, widget.NewLabel("Printer"), btHelpBtn)
+
+	// Classic (paired) Bluetooth row; the placeholder names the connection.
 	a.btDeviceSelect = widget.NewSelect([]string{}, func(s string) {})
+	a.btDeviceSelect.PlaceHolder = "Printers paired over classic Bluetooth"
 	a.refreshBTBtn = widget.NewButtonWithIcon("", theme.ViewRefreshIcon(), func() {
 		a.refreshBluetoothDevices()
 	})
@@ -221,15 +228,14 @@ func (a *App) buildUI() fyne.CanvasObject {
 		a.btDeviceSelect,
 	)
 
-	// === BLUETOOTH LE SECTION (BLE-only P21 units) ===
-	bleLabel := widget.NewLabel("Bluetooth LE Printer (if Connect above fails):")
+	// Bluetooth LE row (no pairing needed), shown first.
 	// Tapping the dropdown while it has no printers starts a scan.
 	a.bleDeviceSelect = newTapSelect(func() {
 		if len(a.bleDevices) == 0 {
 			go a.scanBLEDevices(false)
 		}
 	})
-	a.bleDeviceSelect.PlaceHolder = "Click scan to find printers"
+	a.bleDeviceSelect.PlaceHolder = "Bluetooth LE (no pairing)"
 	a.bleScanBtn = widget.NewButtonWithIcon("", theme.SearchIcon(), func() {
 		go a.scanBLEDevices(false)
 	})
@@ -295,18 +301,21 @@ func (a *App) buildUI() fyne.CanvasObject {
 	})
 	sizeSelect.SetSelected(a.labelSize.Name)
 
-	// Density is the printer's TSPL DENSITY setting: how much heat the print
-	// head uses, i.e. how dark the print comes out.
-	densityLabel := widget.NewLabel(fmt.Sprintf("Density: %d", a.density))
-	densityHelp := widget.NewLabel("Print darkness, 0–15. Higher is darker; lower if thin lines bleed or the print looks smudged.")
-	densityHelp.Wrapping = fyne.TextWrapWord
-	densityHelp.TextStyle = fyne.TextStyle{Italic: true}
+	// Density is the printer's TSPL DENSITY setting (0-15): how much heat the
+	// print head uses, i.e. how dark the print comes out. The value sits at
+	// the right of the header; the slider ends are marked Lighter/Darker.
+	densityValue := widget.NewLabel(fmt.Sprint(a.density))
+	densityHeader := container.NewBorder(nil, nil,
+		widget.NewLabel(fmt.Sprintf("Print Density (Default: %d)", defaultDensity)), densityValue)
 	densitySlider := widget.NewSlider(0, 15)
 	densitySlider.Value = float64(a.density)
 	densitySlider.OnChanged = func(f float64) {
 		a.density = int(f)
-		densityLabel.SetText(fmt.Sprintf("Density: %d", a.density))
+		densityValue.SetText(fmt.Sprint(a.density))
 	}
+	densityScale := container.NewGridWithColumns(2,
+		caption("Lighter", fyne.TextAlignLeading),
+		caption("Darker", fyne.TextAlignTrailing))
 
 	copiesEntry := widget.NewEntry()
 	copiesEntry.SetText("1")
@@ -480,10 +489,9 @@ func (a *App) buildUI() fyne.CanvasObject {
 
 	// Left panel - Connection and Settings
 	leftPanel := container.NewVBox(
-		btLabel,
-		btRow,
-		bleLabel,
+		printerHeader,
 		bleRow,
+		btRow,
 		widget.NewSeparator(),
 		widget.NewAccordion(
 			widget.NewAccordionItem("Advanced", advancedContent),
@@ -491,9 +499,9 @@ func (a *App) buildUI() fyne.CanvasObject {
 		widget.NewSeparator(),
 		widget.NewLabel("Label Size"),
 		sizeSelect,
-		densityLabel,
+		densityHeader,
 		densitySlider,
-		densityHelp,
+		densityScale,
 		widget.NewLabel("Copies"),
 		copiesEntry,
 		widget.NewSeparator(),
@@ -534,19 +542,27 @@ func (a *App) refreshBluetoothDevices() {
 		options[i] = fmt.Sprintf("%s (%s)", d.Name, d.MAC)
 	}
 
+	// Keep the user's choice if it is still listed; otherwise auto-select
+	// only a device that looks like the printer. Other ports (e.g. USB
+	// modems on macOS) stay unselected, so the row shows its placeholder.
+	prev := a.btDeviceSelect.Selected
 	a.btDeviceSelect.Options = options
-	if len(options) > 0 {
-		// Try to auto-select a Nelko device if present
-		selectedIdx := 0
-		for i, d := range devices {
-			if strings.Contains(strings.ToLower(d.Name), "nelko") ||
-				strings.Contains(strings.ToLower(d.Name), "p21") {
-				selectedIdx = i
-				break
-			}
+	a.btDeviceSelect.ClearSelected()
+	selectedIdx := -1
+	for i, d := range devices {
+		if options[i] == prev {
+			selectedIdx = i
+			break
 		}
+		name := strings.ToLower(d.Name)
+		if selectedIdx < 0 && (strings.Contains(name, "nelko") || strings.Contains(name, "p21")) {
+			selectedIdx = i
+		}
+	}
+	if selectedIdx >= 0 {
 		a.btDeviceSelect.SetSelected(options[selectedIdx])
 	}
+	a.btDeviceSelect.Refresh()
 
 	a.statusLabel.SetText(fmt.Sprintf("Found %d paired device(s)", len(devices)))
 }
@@ -700,19 +716,19 @@ func (a *App) scanBLEDevices(autoConnect bool) {
 	defer a.bleScanning.Store(false)
 
 	done := a.showScanProgress()
-	a.bleDeviceSelect.PlaceHolder = "Scanning..."
+	a.bleDeviceSelect.PlaceHolder = "Bluetooth LE: scanning…"
 	a.bleDeviceSelect.Refresh()
 	a.statusLabel.SetText("Scanning for Bluetooth LE printers...")
 
 	devices, err := printer.ScanBLEDevices(bleScanDuration)
 	done()
 	if err != nil {
-		a.bleDeviceSelect.PlaceHolder = "Scan failed, tap to retry"
+		a.bleDeviceSelect.PlaceHolder = "Bluetooth LE: scan failed, tap to retry"
 		a.bleDeviceSelect.Refresh()
 		a.statusLabel.SetText(fmt.Sprintf("BLE scan failed: %v", err))
 		return
 	}
-	a.bleDeviceSelect.PlaceHolder = "No printer found, tap to scan again"
+	a.bleDeviceSelect.PlaceHolder = "Bluetooth LE: no printer found, tap to scan"
 
 	a.bleDevices = devices
 	options := make([]string, len(devices))
