@@ -30,6 +30,10 @@ Merged so far:
 The printer protocol comes from the reverse engineering work in
 [merlinschumacher/nelko-p21-print](https://github.com/merlinschumacher/nelko-p21-print).
 
+I develop and test this fork on macOS only. The Linux and Windows builds
+compile, but I don't run them myself, so expect rough edges there. Reports
+and fixes are welcome.
+
 ## Features
 
 - **Text labels** with automatic or manual font size, horizontal, vertical or
@@ -44,10 +48,30 @@ The printer protocol comes from the reverse engineering work in
 - **Bluetooth LE or classic Bluetooth**, battery level, copies, print density
 - Label sizes: 12x40, 14x40 (default), 14x50, 14x75 and 15x30 mm
 
+## Download
+
+Prebuilt builds for each version are on the
+[Releases page](https://github.com/andrelung/Fyne-P21-Print/releases/latest):
+
+| System | File |
+|--------|------|
+| macOS (Apple silicon) | `nelko-print-<version>-macos-arm64.zip` |
+| Windows (64-bit) | `nelko-print-<version>-windows-amd64.zip` |
+| Linux (x86-64) | `nelko-print-<version>-linux-amd64.tar.gz` |
+
+The builds aren't signed by a registered developer, so your system warns
+the first time you open the app (see below for each system). You can also
+build the app yourself from source, as described in the sections below.
+
 ## Install on macOS
 
-There's no prebuilt download yet, so you build it once from source. It takes
-a few minutes.
+**From the download:** unzip it and move **Nelko P21 Print.app** to your
+Applications folder. macOS blocks the first start because the app isn't
+notarized: open it once, then go to **System Settings → Privacy & Security**
+and click **Open Anyway**. Then continue with step 4 below. The download is
+for Apple silicon Macs; on an Intel Mac, build it from source.
+
+**From source** (takes a few minutes):
 
 1. Install the tools (skip any you already have):
    ```bash
@@ -99,6 +123,11 @@ macOS asks once for Bluetooth access for Nelko P21 Print.
 
 ## Install on Linux
 
+**From the download:** unpack it and run `./nelko-print`. It needs OpenGL
+and BlueZ, which most desktop systems have.
+
+**From source:**
+
 ```bash
 ./setup.sh      # installs dependencies and builds ./nelko-print
 ./nelko-print
@@ -110,10 +139,15 @@ The classic connection asks for your password via `pkexec`.
 
 ## Install on Windows
 
-Build with Go 1.26+ and MinGW using `scripts/build-windows.sh` (adds the icon and
-hides the console window), or cross-compile from Linux with `make build-windows`.
-Then either use the **Bluetooth LE** row, or pair the printer in Windows Bluetooth settings
-and select its COM port.
+**From the download:** unzip it and run `nelko-print.exe`. If Windows
+SmartScreen warns about an unknown app, click **More info → Run anyway**.
+
+**From source:** build with Go 1.26+ and MinGW using
+`scripts/build-windows.sh` (adds the icon and hides the console window), or
+cross-compile from Linux with `make build-windows`.
+
+Then either use the **Bluetooth LE** row, or pair the printer in Windows
+Bluetooth settings and select its COM port.
 
 ## Troubleshooting
 

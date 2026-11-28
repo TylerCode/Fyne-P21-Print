@@ -23,11 +23,11 @@ fi
 echo "Installing system dependencies..."
 if [ "$PKG_MGR" = "apt" ]; then
     sudo apt update
-    sudo apt install -y libgl1-mesa-dev xorg-dev bluez golang
+    sudo apt install -y libgl1-mesa-dev xorg-dev libwayland-dev libxkbcommon-dev wayland-protocols bluez golang
 elif [ "$PKG_MGR" = "dnf" ]; then
-    sudo dnf install -y mesa-libGL-devel libXcursor-devel libXrandr-devel libXinerama-devel libXi-devel bluez golang
+    sudo dnf install -y mesa-libGL-devel libXcursor-devel libXrandr-devel libXinerama-devel libXi-devel libXxf86vm-devel wayland-devel libxkbcommon-devel wayland-protocols-devel bluez golang
 elif [ "$PKG_MGR" = "pacman" ]; then
-    sudo pacman -S --needed mesa xorg-server bluez go
+    sudo pacman -S --needed mesa xorg-server wayland libxkbcommon bluez go
 fi
 
 # Check Go version

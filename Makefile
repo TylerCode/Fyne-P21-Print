@@ -81,9 +81,10 @@ build-all: build-linux build-windows
 
 # === System dependency installation ===
 
-# Install system deps (Ubuntu/Zorin)
+# Install system deps (Ubuntu/Zorin). The Wayland and xkbcommon headers are
+# for GLFW 3.4, which Fyne uses.
 install-deps:
-	sudo apt install -y libgl1-mesa-dev xorg-dev bluez
+	sudo apt install -y libgl1-mesa-dev xorg-dev libwayland-dev libxkbcommon-dev wayland-protocols bluez
 
 # Install cross-compilation tools for Windows builds
 install-cross-deps:
