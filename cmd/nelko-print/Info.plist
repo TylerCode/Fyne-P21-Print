@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Info.plist for the macOS app bundle built by `make app-macos`.
+  macOS terminates a process that uses Bluetooth LE unless the app that is
+  responsible for it declares NSBluetoothAlwaysUsageDescription, so BLE only
+  works when the app is launched as this bundle (e.g. `open`), not as a bare
+  binary started from a terminal or another app.
+-->
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>io.github.fyne-p21-print</string>
+	<key>CFBundleName</key>
+	<string>Nelko P21 Print</string>
+	<key>CFBundleDisplayName</key>
+	<string>Nelko P21 Print</string>
+	<key>CFBundleExecutable</key>
+	<string>nelko-print</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.3.0</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>11.0</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Nelko P21 Print uses Bluetooth to find and print to your label printer.</string>
+</dict>
+</plist>

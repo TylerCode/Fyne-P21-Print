@@ -35,3 +35,4 @@ go.work.sum
 
 # go-winres output (scripts/build-windows.sh)
 *.syso
+/Nelko P21 Print.app/

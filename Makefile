@@ -8,7 +8,7 @@ run: build
 	./nelko-print
 
 clean:
-	rm -f nelko-print nelko-print.exe
+	rm -rf nelko-print nelko-print.exe "Nelko P21 Print.app"
 
 deps:
 	go mod tidy
@@ -31,6 +31,23 @@ build-linux:
 # Build for macOS (native build; CGO needed for Fyne, requires Xcode CLI tools)
 build-macos:
 	CGO_ENABLED=1 go build -o nelko-print ./cmd/nelko-print
+
+# macOS app bundle. Needed for Bluetooth LE: macOS kills the process on the
+# first BLE scan unless it runs as an app that declares
+# NSBluetoothAlwaysUsageDescription (see cmd/nelko-print/Info.plist).
+MACOS_APP = Nelko P21 Print.app
+app-macos: build-macos
+	rm -rf "$(MACOS_APP)"
+	mkdir -p "$(MACOS_APP)/Contents/MacOS" "$(MACOS_APP)/Contents/Resources"
+	cp nelko-print "$(MACOS_APP)/Contents/MacOS/nelko-print"
+	cp cmd/nelko-print/Info.plist "$(MACOS_APP)/Contents/Info.plist"
+	codesign --force --sign - "$(MACOS_APP)"
+
+# Copy the app bundle to ~/Applications
+install-macos: app-macos
+	mkdir -p "$(HOME)/Applications"
+	rm -rf "$(HOME)/Applications/$(MACOS_APP)"
+	cp -R "$(MACOS_APP)" "$(HOME)/Applications/"
 
 # Build for all platforms
 build-all: build-linux build-windows

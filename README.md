@@ -29,15 +29,21 @@ Here are some vibe docs, I really don't expect anyone to use it but if you stumb
 
 ### macOS
 ```bash
-# Build (requires Go 1.22+ and Xcode Command Line Tools: xcode-select --install)
-make build-macos
+# Build the app bundle (requires Go 1.22+ and Xcode Command Line Tools: xcode-select --install)
+make app-macos          # or: make install-macos  (copies it to ~/Applications)
 
 # Run
-./nelko-print
+open "Nelko P21 Print.app"
 ```
-1. Pair your Nelko P21 via System Settings > Bluetooth
-2. Run the app and select your printer (shows up as a `/dev/cu.*` port)
-3. Print!
+**Bluetooth LE (no pairing needed):** click the search button in the
+**Bluetooth LE Printer** row, pick the printer, click **Connect**. macOS asks
+once for Bluetooth permission. BLE only works when the app is started as the
+`.app` bundle: macOS kills a bare `./nelko-print` binary on the first BLE scan
+because it has no Bluetooth usage description.
+
+**Classic Bluetooth:** pair the P21 in System Settings > Bluetooth, then select
+its `/dev/cu.*` port in the first row. This also works with the bare binary
+from `make build-macos`.
 
 ## Supported Platforms
 
