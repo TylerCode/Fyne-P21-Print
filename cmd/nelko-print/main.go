@@ -112,6 +112,7 @@ type App struct {
 }
 
 func main() {
+	useNotoEmojiInUI() // before any widget draws text
 	// A fixed ID (same as the macOS bundle ID) gives the app persistent
 	// preferences, used to remember the last BLE printer.
 	a := app.NewWithID("io.github.fyne-p21-print")

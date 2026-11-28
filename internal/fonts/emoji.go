@@ -25,6 +25,7 @@ var notoEmojiGz []byte
 
 var (
 	emojiOnce sync.Once
+	emojiData []byte // unpacked TTF
 	emojiFont *sfnt.Font
 	emojiMu   sync.Mutex // guards emojiBuf (sfnt.Buffer is not concurrency safe)
 	emojiBuf  sfnt.Buffer
@@ -40,9 +41,18 @@ func loadEmoji() *sfnt.Font {
 		if err != nil {
 			return
 		}
+		emojiData = data
 		emojiFont, _ = opentype.Parse(data) // nil on error: text renders without emoji
 	})
 	return emojiFont
+}
+
+// NotoEmojiTTF returns the unpacked Noto Emoji font file, or nil if it
+// could not be loaded. The app also uses it for emoji in Fyne's own text
+// fields (see cmd/nelko-print/fyneemoji.go).
+func NotoEmojiTTF() []byte {
+	loadEmoji()
+	return emojiData
 }
 
 func hasEmojiGlyph(r rune) bool {
