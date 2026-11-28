@@ -138,3 +138,19 @@ func TestRenderTextPaddingX(t *testing.T) {
 		t.Errorf("ink width %d too small for padded width %d", maxX-minX, w-2*pad)
 	}
 }
+
+func TestRotateToFit(t *testing.T) {
+	landscape := image.NewRGBA(image.Rect(10, 20, 310, 120)) // non-zero origin
+	got := RotateToFit(landscape, 96, 284)
+	if b := got.Bounds(); b.Dx() != 100 || b.Dy() != 300 {
+		t.Errorf("landscape on portrait label: got %v, want 100x300", b)
+	}
+	portrait := image.NewRGBA(image.Rect(0, 0, 100, 300))
+	if RotateToFit(portrait, 96, 284) != image.Image(portrait) {
+		t.Error("portrait image on portrait label should be unchanged")
+	}
+	square := image.NewRGBA(image.Rect(0, 0, 50, 50))
+	if RotateToFit(square, 96, 284) != image.Image(square) {
+		t.Error("square image should be unchanged")
+	}
+}

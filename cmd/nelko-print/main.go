@@ -42,6 +42,7 @@ type App struct {
 	rfcommConn *printer.RFCOMMConnection
 	sourceImg  image.Image // what Print sends; follows the active tab
 	loadedImg  image.Image // last image loaded on the Image tab
+	autoRotate bool        // turn loaded images to fit the label's shape
 	previewImg *canvas.Image
 
 	// previewDots is the current preview at printer resolution (one pixel
@@ -133,6 +134,7 @@ func main() {
 		wordBreakOnly: true,
 		designDoc:     &label.Document{},
 		activeTab:     "Image",
+		autoRotate:    true,
 	}
 
 	// Set up menu
@@ -346,6 +348,12 @@ func (a *App) buildUI() fyne.CanvasObject {
 		a.updatePreview()
 	}
 
+	autoRotateCheck := widget.NewCheck("Auto-rotate to fit label", func(b bool) {
+		a.autoRotate = b
+		a.refreshActivePreview()
+	})
+	autoRotateCheck.SetChecked(a.autoRotate)
+
 	invertCheck := widget.NewCheck("Invert", func(b bool) {
 		a.invert = b
 		a.updatePreview()
@@ -358,6 +366,7 @@ func (a *App) buildUI() fyne.CanvasObject {
 	imageSettings := widget.NewForm(
 		widget.NewFormItem("Threshold", thresholdSlider),
 		widget.NewFormItem("", invertCheck),
+		widget.NewFormItem("", autoRotateCheck),
 	)
 
 	imageTab := container.NewVBox(
@@ -966,7 +975,7 @@ func (a *App) loadImage() {
 		}
 
 		a.loadedImg = img
-		a.sourceImg = img
+		a.sourceImg = a.imageTabSource()
 		a.updatePreview()
 
 		if a.printer != nil {
@@ -976,6 +985,15 @@ func (a *App) loadImage() {
 
 	fd.SetFilter(storage.NewExtensionFileFilter([]string{".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp"}))
 	fd.Show()
+}
+
+// imageTabSource is the loaded image as the Image tab prints it: turned a
+// quarter turn when that lets it fill the label (idea from zhouxule's fork).
+func (a *App) imageTabSource() image.Image {
+	if a.loadedImg == nil || !a.autoRotate {
+		return a.loadedImg
+	}
+	return imaging.RotateToFit(a.loadedImg, a.labelSize.PixelW, a.labelSize.PixelH)
 }
 
 // refreshActivePreview re-renders the shared preview (and a.sourceImg, which
@@ -989,7 +1007,7 @@ func (a *App) refreshActivePreview() {
 	case "Designer":
 		a.renderDesignPreview()
 	default:
-		a.sourceImg = a.loadedImg
+		a.sourceImg = a.imageTabSource()
 		if a.sourceImg == nil {
 			a.clearPreview()
 			return

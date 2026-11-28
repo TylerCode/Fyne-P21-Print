@@ -358,3 +358,16 @@ func WrapText(text string, face font.Face, maxWidth int) []string {
 func WrapWordOnly(text string, face font.Face, maxWidth int) []string {
 	return wrapTextWordOnly(text, face, maxWidth)
 }
+
+// RotateToFit turns img a quarter turn clockwise when its shape (landscape
+// or portrait) doesn't match the label buffer's, so it fills the label
+// instead of being shrunk to fit its narrow side. Square images and images
+// that already match are returned unchanged.
+func RotateToFit(img image.Image, labelW, labelH int) image.Image {
+	b := img.Bounds()
+	imgLandscape, labelLandscape := b.Dx() > b.Dy(), labelW > labelH
+	if b.Dx() == b.Dy() || imgLandscape == labelLandscape {
+		return img
+	}
+	return rotate90CW(img)
+}
