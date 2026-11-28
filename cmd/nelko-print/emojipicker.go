@@ -14,6 +14,7 @@ import (
 	"golang.org/x/image/math/fixed"
 
 	"nelko-print/internal/fonts"
+	"nelko-print/internal/nativedialog"
 )
 
 // labelIcons are emoji picked for typical labels: rooms, tools, storage,
@@ -57,11 +58,17 @@ func iconResource(r rune) fyne.Resource {
 	return res
 }
 
-// emojiPickerButton returns a button that opens a grid of labelIcons;
-// choosing one inserts it into entry at the cursor.
+// emojiPickerButton returns a button for inserting emoji into entry. On
+// macOS it opens the system Emoji & Symbols viewer (all emoji, with search);
+// elsewhere a grid of labelIcons. Either way the emoji goes in at the cursor.
 func (a *App) emojiPickerButton(entry *widget.Entry) *widget.Button {
 	var btn *widget.Button
 	btn = widget.NewButtonWithIcon("", iconResource('🏷'), func() {
+		if nativedialog.Supported {
+			a.window.Canvas().Focus(entry)
+			nativedialog.ShowCharacterPalette()
+			return
+		}
 		var pop *widget.PopUp
 		grid := container.NewGridWithColumns(8)
 		for _, r := range labelIcons {

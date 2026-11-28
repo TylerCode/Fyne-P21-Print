@@ -154,7 +154,7 @@ func (a *App) buildMenu() *fyne.MainMenu {
 
 	helpMenu := fyne.NewMenu("Help", aboutItem)
 
-	return fyne.NewMainMenu(helpMenu)
+	return fyne.NewMainMenu(a.buildEditMenu(), helpMenu)
 }
 
 func (a *App) showAboutDialog() {
