@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image"
 	"io"
+	"math"
 	"net/url"
 	"os"
 	"strconv"
@@ -53,6 +54,10 @@ type App struct {
 	previewDots    image.Image
 	previewPxPerMM float64
 	previewScale   float32
+	// previewZoom is how much larger than actual size the preview is drawn
+	// (>= 1); previewLayout sets it to fill the space below the tabs.
+	previewZoom float64
+	previewArea *fyne.Container
 
 	// activeTab is the title of the selected editing tab. The shared preview
 	// and the Print button follow it, so each tab's settings are re-applied
@@ -132,7 +137,9 @@ func main() {
 	a := app.NewWithID(appID)
 	a.SetIcon(fyne.NewStaticResource("icon.png", appIcon))
 	w := a.NewWindow(fmt.Sprintf("%s v%s", AppName, AppVersion))
-	w.Resize(fyne.NewSize(720, 660))
+	// Tall enough that the Text tab's settings fit without scrolling above
+	// the preview, and small enough for a 13" MacBook screen with the Dock.
+	w.Resize(fyne.NewSize(1040, 800))
 
 	nelkoApp := &App{
 		fyneApp:             a,
@@ -344,20 +351,17 @@ func (a *App) buildUI() fyne.CanvasObject {
 	a.sizeSelect = sizeSelect
 
 	// Density is the printer's TSPL DENSITY setting (0-15): how much heat the
-	// print head uses, i.e. how dark the print comes out. The value sits at
-	// the right of the header; the slider ends are marked Lighter/Darker.
-	densityValue := widget.NewLabel(fmt.Sprint(a.density))
-	densityHeader := container.NewBorder(nil, nil,
-		widget.NewLabel(fmt.Sprintf("Print Density (Default: %d)", defaultDensity)), densityValue)
+	// print head uses, i.e. how dark the print comes out. Under the slider:
+	// which end is lighter or darker, and the default.
 	densitySlider := widget.NewSlider(0, 15)
 	densitySlider.Value = float64(a.density)
 	densitySlider.OnChanged = func(f float64) {
 		a.density = int(f)
 		a.settingsChanged()
-		densityValue.SetText(fmt.Sprint(a.density))
 	}
-	densityScale := container.NewGridWithColumns(2,
+	densityScale := container.NewGridWithColumns(3,
 		caption("Lighter", fyne.TextAlignLeading),
+		caption(fmt.Sprintf("default %d", defaultDensity), fyne.TextAlignCenter),
 		caption("Darker", fyne.TextAlignTrailing))
 
 	// Copies: 1..maxCopies. Anything else marks the field invalid, says why
@@ -637,17 +641,15 @@ func (a *App) buildUI() fyne.CanvasObject {
 		btRow,
 		disclosure("Manual serial port", advancedContent),
 		widget.NewSeparator(),
-		// Label section: settings for what is printed.
+		// Label section: settings for what is printed, as a form like the
+		// tabs' settings.
 		sectionHeading("Label"),
-		widget.NewLabel("Size"),
-		sizeSelect,
-		densityHeader,
-		densitySlider,
-		densityScale,
-		widget.NewLabel("Copies"),
-		copiesEntry,
-		copiesNote,
-		// Saved labels and printed labels, side by side.
+		widget.NewForm(
+			widget.NewFormItem("Size", sizeSelect),
+			widget.NewFormItem("Density", container.NewVBox(valueSlider(densitySlider, "%.0f"), densityScale)),
+			widget.NewFormItem("Copies", container.NewVBox(copiesEntry, copiesNote)),
+		),
+		// Printed labels and saved labels, side by side.
 		container.NewGridWithColumns(2,
 			widget.NewButtonWithIcon("History…", theme.HistoryIcon(), a.showHistory),
 			widget.NewButtonWithIcon("Label library…", theme.StorageIcon(), a.showLibrary)),
@@ -658,18 +660,21 @@ func (a *App) buildUI() fyne.CanvasObject {
 	// Right panel: draggable split between the editing tabs (top) and the
 	// shared mono preview (bottom). Default gives the tabs/canvas most of the
 	// height; drag the divider to resize either side.
-	rightPanel := container.NewVSplit(tabs, container.NewCenter(a.previewImg))
+	a.previewArea = container.New(&previewLayout{a: a}, a.previewImg)
+	rightPanel := container.NewVSplit(tabs, a.previewArea)
 	rightPanel.SetOffset(0.66)
 
-	content := container.NewHSplit(leftPanel, rightPanel)
+	// One theme padding around the window and one inside each panel, so the
+	// window edges and the gap at the divider are the same everywhere.
+	content := container.NewHSplit(container.NewPadded(leftPanel), container.NewPadded(rightPanel))
 	content.SetOffset(0.38)
 
-	return container.NewBorder(
+	return container.NewPadded(container.NewBorder(
 		nil,
 		container.NewBorder(nil, nil, nil, a.batteryLabel, a.statusLabel),
 		nil, nil,
 		content,
-	)
+	))
 }
 
 // refreshBluetoothDevices lists paired devices into the classic Bluetooth
@@ -984,7 +989,8 @@ func (a *App) updatePreview() {
 }
 
 // showPreview displays dots (one pixel per printer dot, or nil to clear) as
-// a simulated print at actual size on the current monitor.
+// a simulated print, at actual size on the current monitor or larger to fill
+// the preview area (see previewLayout).
 func (a *App) showPreview(dots image.Image) {
 	a.previewMu.Lock()
 	defer a.previewMu.Unlock()
@@ -1017,12 +1023,60 @@ func (a *App) renderPreviewLocked() {
 	if b := a.previewDots.Bounds(); b.Dx() > b.Dy() {
 		wMM, hMM = hMM, wMM
 	}
-	img := imaging.SimulatePrint(a.previewDots, wMM, hMM, pxPerMM)
-	// Fyne draws one unit as Scale() physical pixels, so this is 1:1.
-	b := img.Bounds()
-	a.previewImg.Image = img
-	a.previewImg.SetMinSize(fyne.NewSize(float32(b.Dx())/scale, float32(b.Dy())/scale))
+	// Rendered at the zoomed size, so a larger preview stays sharp.
+	zoom := max(a.previewZoom, 1)
+	a.previewImg.Image = imaging.SimulatePrint(a.previewDots, wMM, hMM, pxPerMM*zoom)
+	// Fyne draws one unit as Scale() physical pixels, so this is actual size.
+	actual := fyne.NewSize(float32(wMM*pxPerMM)/scale, float32(hMM*pxPerMM)/scale)
+	if actual != a.previewImg.MinSize() {
+		a.previewImg.SetMinSize(actual)
+		if a.previewArea != nil { // the first render runs while buildUI does
+			a.previewArea.Refresh() // lay out (and zoom) for the new size
+		}
+	}
 	a.previewImg.Refresh()
+}
+
+// previewLayout shows the preview as large as fits its area, but never
+// smaller than actual size (the image's MinSize). The zoom is rounded to
+// 5 % steps, so resizing doesn't re-render on every pixel.
+type previewLayout struct{ a *App }
+
+const maxPreviewZoom = 8
+
+func (l *previewLayout) MinSize(objects []fyne.CanvasObject) fyne.Size {
+	pad := 2 * theme.Padding()
+	return objects[0].MinSize().AddWidthHeight(pad, pad)
+}
+
+func (l *previewLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
+	img, actual := objects[0], objects[0].MinSize()
+	if actual.Width <= 0 || actual.Height <= 0 {
+		return
+	}
+	pad := 2 * theme.Padding()
+	zoom := math.Min(float64((size.Width-pad)/actual.Width), float64((size.Height-pad)/actual.Height))
+	zoom = math.Min(math.Max(math.Floor(zoom*20)/20, 1), maxPreviewZoom)
+	shown := fyne.NewSize(actual.Width*float32(zoom), actual.Height*float32(zoom))
+	img.Resize(shown)
+	img.Move(fyne.NewPos((size.Width-shown.Width)/2, (size.Height-shown.Height)/2))
+
+	a := l.a
+	if zoom != a.previewZoom {
+		a.previewZoom = zoom
+		// Re-render after this layout pass; meanwhile the old image is
+		// scaled to the new size. Queued from a goroutine so it never runs
+		// inside this call: before the app runs, fyne.Do on the main
+		// goroutine runs at once, and a render here (which can lay out
+		// again while holding previewMu) deadlocked the start.
+		go fyne.Do(func() {
+			a.previewMu.Lock()
+			defer a.previewMu.Unlock()
+			if a.previewDots != nil {
+				a.renderPreviewLocked()
+			}
+		})
+	}
 }
 
 // watchPreviewScreen re-renders the preview when the window moves to a

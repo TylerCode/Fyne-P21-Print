@@ -29,7 +29,7 @@ const customCable = "Custom size…"
 // cableTab holds the Cable tab's widgets and settings.
 type cableTab struct {
 	entry      *widget.Entry
-	info       *widget.Label
+	info       *hint
 	apply      func(library.CableLabel) // restores a saved cable label
 	mode       imaging.CableMode
 	diameterMM float64
@@ -139,19 +139,24 @@ func (a *App) buildCableTab() fyne.CanvasObject {
 		c.entry.SetText(l.Text)
 	}
 
-	c.info = widget.NewLabel("")
-	c.info.Wrapping = fyne.TextWrapWord
+	// What the chosen style does, or how the label lays out once there is
+	// text: shown right under Wrap/Flag, as part of the Style setting.
+	c.info = newHint("")
 	if a.savedCable != nil { // remembered from the last session
 		c.apply(*a.savedCable)
 	}
 
 	form := widget.NewForm(
 		widget.NewFormItem("Cable", container.NewVBox(cableType, diameter)),
-		widget.NewFormItem("Style", mode),
+		widget.NewFormItem("Style", container.NewVBox(mode, c.info)),
 		widget.NewFormItem("Orientation", orientation),
 		widget.NewFormItem("", invert),
 	)
-	return container.NewVBox(c.entry, form, c.info)
+	// Same layout as the Text tab: the text with its emoji picker, then the
+	// settings in the shared order (kind, orientation, Invert last).
+	return container.NewVBox(
+		container.NewBorder(nil, nil, nil, a.emojiPickerButton(c.entry), c.entry),
+		form)
 }
 
 func (a *App) updateCablePreview() {
@@ -163,17 +168,17 @@ func (a *App) updateCablePreview() {
 	if strings.TrimSpace(c.entry.Text) == "" {
 		a.sourceImg = nil
 		a.clearPreview()
-		c.info.SetText("Wrap: text repeats around the cable. Flag: the ends stick together as a tab.")
+		c.setInfo("Wrap: text repeats around the cable. Flag: the ends stick together as a tab.", false)
 		return
 	}
 	img, info, err := imaging.RenderCableLabel(c.label().Options(a.labelSize), a.labelSize.PixelW, a.labelSize.PixelH)
 	if err != nil {
 		a.sourceImg = nil
 		a.clearPreview()
-		c.info.SetText(err.Error())
+		c.setInfo(err.Error(), true)
 		return
 	}
-	c.info.SetText(info)
+	c.setInfo(info, false)
 	a.sourceImg = img
 	a.updatePreview()
 	if a.currentPrinter() != nil {
@@ -187,4 +192,10 @@ func (c *cableTab) label() library.CableLabel {
 		Text: c.entry.Text, Flag: c.mode == imaging.CableFlag, DiameterMM: c.diameterMM,
 		Invert: c.invert, Orientation: c.orientation,
 	}
+}
+
+// setInfo shows text under the Style setting: as a hint, or in the error
+// colour when it stops the label from printing.
+func (c *cableTab) setInfo(text string, isErr bool) {
+	c.info.Set(text, isErr)
 }

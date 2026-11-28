@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"image"
+	"image/color"
 	"image/png"
 	"io"
 	"math"
@@ -10,6 +11,7 @@ import (
 	"strings"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
@@ -63,9 +65,14 @@ func (a *App) buildDesignerTab() fyne.CanvasObject {
 	toolbar := container.NewHBox(addText, addImage, addBarcode, addShape, dupBtn, delBtn,
 		widget.NewSeparator(), saveBtn, loadBtn, exportBtn)
 
+	// The strip is as tall as its tallest content from the start, so
+	// selecting an element doesn't shrink the canvas or move the split
+	// above the preview.
+	reserve := canvas.NewRectangle(color.Transparent)
+	reserve.SetMinSize(fyne.NewSize(0, designPropsHeight()))
 	return container.NewBorder(
 		toolbar,
-		a.designProps,
+		container.NewStack(reserve, a.designProps),
 		nil, nil,
 		a.designCanvas, // scales itself to the available space, no scrolling
 	)
@@ -152,6 +159,29 @@ func (a *App) designerExportPNG() {
 	a.saveFile("Export label as PNG", "label.png", []string{"png"}, func(w io.Writer) error {
 		return png.Encode(w, label.Render(a.designDoc, a.labelSize))
 	})
+}
+
+// designPropsHeight is the height of the tallest property strip: a text
+// element's form beside the position and size form. It is measured from the
+// same widgets refreshDesignerProps uses, so the reserve matches exactly.
+func designPropsHeight() float32 {
+	noop := func(float64) {}
+	text := widget.NewForm(
+		widget.NewFormItem("Text", container.NewBorder(nil, nil, nil,
+			widget.NewButtonWithIcon("", iconResource('🏷'), nil), widget.NewEntry())),
+		widget.NewFormItem("Font", widget.NewSelect(fonts.Names, nil)),
+		widget.NewFormItem("Font size", valueSlider(widget.NewSlider(6, 72), "%.0f pt")),
+		widget.NewFormItem("Align", widget.NewSelect([]string{label.AlignLeft}, nil)),
+		widget.NewFormItem("", widget.NewCheck("Invert", nil)),
+	)
+	bounds := widget.NewForm(
+		widget.NewFormItem("Element", widget.NewSelect(nil, nil)),
+		widget.NewFormItem("X (px)", numberEntry(0, 0, 1, noop)),
+		widget.NewFormItem("Y (px)", numberEntry(0, 0, 1, noop)),
+		widget.NewFormItem("Width (px)", numberEntry(0, 0, 1, noop)),
+		widget.NewFormItem("Height (px)", numberEntry(0, 0, 1, noop)),
+	)
+	return container.NewGridWithColumns(2, text, bounds).MinSize().Height
 }
 
 // refreshDesignerProps rebuilds the property strip for the selected element.
