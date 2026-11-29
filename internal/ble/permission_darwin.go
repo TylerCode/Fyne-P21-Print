@@ -53,6 +53,7 @@ func requestPrompt() { C.requestBLEPermission() }
 // AskBLEPermissionAgain resets this app's Bluetooth permission to
 // "not decided" (tccutil only touches this app's own entry) and shows the
 // macOS prompt again. Use WaitForBLEPermission afterwards for the answer.
+// tccutil is called by its full path so a PATH entry cannot replace it.
 func AskBLEPermissionAgain() error {
 	cid := C.bundleID()
 	id := C.GoString(cid)
@@ -60,7 +61,7 @@ func AskBLEPermissionAgain() error {
 	if id == "" {
 		return fmt.Errorf("not running as an app bundle")
 	}
-	if out, err := exec.Command("tccutil", "reset", "BluetoothAlways", id).CombinedOutput(); err != nil {
+	if out, err := exec.Command("/usr/bin/tccutil", "reset", "BluetoothAlways", id).CombinedOutput(); err != nil {
 		return fmt.Errorf("could not reset the Bluetooth permission: %v: %s", err, out)
 	}
 	C.requestBLEPermission()
