@@ -58,7 +58,7 @@ func CheckPrivilegeHelper() string {
 func EstablishRFCOMM(mac string, channel int, statusCallback func(string)) (*RFCOMMConnection, error) {
 	// On macOS, 'mac' is actually the device path (e.g., /dev/cu.NelkoP21).
 	if statusCallback != nil {
-		statusCallback(fmt.Sprintf("Using port %s...", mac))
+		statusCallback(fmt.Sprintf("Using port %s…", mac))
 	}
 
 	if !strings.HasPrefix(mac, "/dev/") {
@@ -84,15 +84,6 @@ func EstablishRFCOMM(mac string, channel int, statusCallback func(string)) (*RFC
 // Close is a no-op on macOS (serial ports don't need special cleanup).
 func (c *RFCOMMConnection) Close() error {
 	return nil
-}
-
-// IsDeviceReady checks if the serial device still exists.
-func (c *RFCOMMConnection) IsDeviceReady() bool {
-	if c.DevicePath == "" {
-		return false
-	}
-	_, err := os.Stat(c.DevicePath)
-	return err == nil
 }
 
 // GetExistingRFCOMMConnections returns available serial ports on macOS.

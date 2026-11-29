@@ -1,6 +1,9 @@
 package label
 
-import "image"
+import (
+	"fmt"
+	"image"
+)
 
 // Element is one item placed on the label.
 type Element interface {
@@ -28,4 +31,43 @@ func (b *Base) SetAngle(d int)   { b.A = SnapAngle(d) }
 // RenderRotated rotates rendered content by angle (helper for elements).
 func RenderRotated(content image.Image, angle int) image.Image {
 	return RotateImage(content, angle)
+}
+
+// Clone returns an independent copy of el (image pixels are shared, as
+// they are never modified).
+func Clone(el Element) Element {
+	switch e := el.(type) {
+	case *TextElement:
+		c := *e
+		return &c
+	case *BarcodeElement:
+		c := *e
+		return &c
+	case *ShapeElement:
+		c := *e
+		return &c
+	case *ImageElement:
+		c := *e
+		return &c
+	}
+	return nil
+}
+
+// Describe is a short human-readable name for el, e.g. `Text "Kitchen"`.
+func Describe(el Element) string {
+	switch e := el.(type) {
+	case *TextElement:
+		t := e.Text
+		if r := []rune(t); len(r) > 18 {
+			t = string(r[:18]) + "…"
+		}
+		return fmt.Sprintf("Text %q", t)
+	case *BarcodeElement:
+		return "Barcode"
+	case *ShapeElement:
+		return "Shape"
+	case *ImageElement:
+		return "Image"
+	}
+	return "Element"
 }

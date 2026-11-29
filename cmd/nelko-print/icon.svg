@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- App icon source: the pocket label printer seen from the front, cap up.
+       Proportions from the device: body about 2:3, thin glossy top cap with
+       small corner radii, very round bottom corners. Down the right edge:
+       tape slot at the cap seam, cutter lever, power button with its light.
+       Strap hangs from the left edge below the cap. Where the brand name is
+       printed, "P21" in ASCII binary. Render with scripts/render-icon.sh. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f4f9ff"/>
+      <stop offset="1" stop-color="#bcd8f5"/>
+    </linearGradient>
+    <linearGradient id="body" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#1c1d20"/>
+      <stop offset="0.45" stop-color="#2c2e32"/>
+      <stop offset="1" stop-color="#18191b"/>
+    </linearGradient>
+    <linearGradient id="cap" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3a3c41"/>
+      <stop offset="0.25" stop-color="#121315"/>
+      <stop offset="1" stop-color="#08090a"/>
+    </linearGradient>
+    <linearGradient id="tape" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#dfe4ea"/>
+    </linearGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="16" stdDeviation="20" flood-color="#1b3a5c" flood-opacity="0.35"/>
+    </filter>
+  </defs>
+
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)"/>
+
+  <!-- Flat strap, hanging from the left edge just below the cap -->
+  <path d="M254 284 C 196 300, 168 380, 166 520 C 165 590, 200 612, 222 586 C 240 560, 236 420, 254 330"
+        fill="none" stroke="#141517" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"
+        filter="url(#shadow)"/>
+
+  <!-- Label tape coming out of the slot at the cap seam -->
+  <g filter="url(#shadow)">
+    <path d="M676 262 C 770 256, 840 296, 866 390 L 870 414 L 770 442 L 764 424
+             C 748 380, 722 360, 676 360 Z" fill="url(#tape)"/>
+    <text transform="translate(774 382) rotate(32)" text-anchor="middle"
+          font-family="Menlo, 'SF Mono', Monaco, monospace" font-weight="700" font-size="60"
+          fill="#1a1c20">&lt;/&gt;</text>
+  </g>
+
+  <!-- Body: about 2:3, small radius at the cap, very round at the bottom -->
+  <g filter="url(#shadow)">
+    <path d="M290 200 H640 A40 40 0 0 1 680 240 V730 A110 110 0 0 1 570 840 H360
+             A110 110 0 0 1 250 730 V240 A40 40 0 0 1 290 200 Z" fill="url(#body)"/>
+  </g>
+  <!-- Thin glossy top cap and its seam -->
+  <path d="M290 200 H640 A40 40 0 0 1 680 240 V254 H250 V240 A40 40 0 0 1 290 200 Z" fill="url(#cap)"/>
+  <path d="M296 208 H634" stroke="#6b6f77" stroke-width="4" stroke-linecap="round" opacity="0.8"/>
+  <rect x="250" y="254" width="430" height="5" fill="#000"/>
+  <rect x="250" y="259" width="430" height="2" fill="#3b3e44" opacity="0.6"/>
+
+  <!-- Right edge, top to bottom: cutter lever, then the power button -->
+  <path d="M678 380 C 694 380, 706 392, 710 412 L 712 428 C 713 468, 700 492, 678 492 Z" fill="#2b2d31"/>
+  <path d="M690 392 C 700 400, 704 414, 704 430" fill="none" stroke="#4a4d54" stroke-width="4" stroke-linecap="round"/>
+  <rect x="674" y="540" width="12" height="48" rx="6" fill="#2b2d31"/>
+  <circle cx="682" cy="564" r="4.5" fill="#5fb0ff"/>
+
+  <!-- Where the brand name is printed: "P21" in ASCII binary -->
+  <g font-family="Menlo, 'SF Mono', Monaco, monospace" font-weight="700" font-size="28"
+     fill="#ffffff" fill-opacity="0.92" text-anchor="middle">
+    <text x="465" y="716">01010000</text>
+    <text x="465" y="748">00110010</text>
+    <text x="465" y="780">00110001</text>
+  </g>
+</svg>

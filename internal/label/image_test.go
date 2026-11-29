@@ -24,3 +24,17 @@ func TestImageElementThresholds(t *testing.T) {
 		t.Errorf("black source pixel should stay black opaque, got r%d a%d", r, a)
 	}
 }
+
+// A transparent PNG background is paper, not black: RGBA() is premultiplied,
+// so a fully transparent pixel used to read as (0,0,0) and print solid.
+func TestImageTransparentIsWhite(t *testing.T) {
+	src := image.NewNRGBA(image.Rect(0, 0, 4, 4))
+	src.Set(0, 0, color.NRGBA{0, 0, 0, 255}) // one opaque black dot
+	out := NewImage(src).Raster(1)
+	if _, _, _, a := out.At(0, 0).RGBA(); a == 0 {
+		t.Fatal("opaque black pixel lost")
+	}
+	if _, _, _, a := out.At(2, 2).RGBA(); a != 0 {
+		t.Fatal("transparent pixel rendered as ink")
+	}
+}

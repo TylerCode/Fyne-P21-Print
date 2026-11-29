@@ -87,6 +87,31 @@ func CheckPrivilegeHelper() string {
 
 // EstablishRFCOMM creates an RFCOMM connection to the given MAC address
 // This runs rfcomm connect in the background and returns when the device is ready
+//
+// KNOWN PROBLEMS (code review, not yet fixed: needs testing on a Linux
+// machine with Bluetooth in range of a P21):
+//   - The sudo fallback uses "sudo -n", which fails unless passwordless sudo
+//     is configured; only the pkexec path works for most people.
+//   - rfcomm runs as root, so cmd.Process.Kill() from this (user) process
+//     fails with EPERM; Close() then runs "pkexec rfcomm release", which
+//     asks for the password a second time on every Disconnect.
+//   - The 15 s deadline below includes the time the user spends typing the
+//     password into the polkit prompt, so a slow typist gets a timeout.
+//
+// PROPOSED FIX: drop the rfcomm tool, pkexec and sudo entirely and open the
+// RFCOMM connection directly from this process. Linux allows that without
+// root for a paired device:
+//
+//	fd, _ := unix.Socket(unix.AF_BLUETOOTH, unix.SOCK_STREAM, unix.BTPROTO_RFCOMM)
+//	unix.Connect(fd, &unix.SockaddrRFCOMM{Addr: macBytesReversed, Channel: 1})
+//
+// (golang.org/x/sys/unix, already a dependency), set SO_RCVTIMEO for the
+// 3 s read timeout the printer code expects, and wrap the fd as a
+// printer.Port (Read/Write/Close/ResetInputBuffer) for printer.NewWithPort,
+// like the BLE transport does. That removes the password prompts, the
+// leftover root process and /dev/rfcommN handling; Close() just closes the
+// socket. Bluetooth LE (package ble) already avoids all of this on Linux and
+// is the fallback for BLE-only units.
 func EstablishRFCOMM(mac string, channel int, statusCallback func(string)) (*RFCOMMConnection, error) {
 	if err := CheckRFCOMMInstalled(); err != nil {
 		return nil, err
@@ -126,7 +151,7 @@ func EstablishRFCOMM(mac string, channel int, statusCallback func(string)) (*RFC
 	stdout, _ := cmd.StdoutPipe()
 
 	if statusCallback != nil {
-		statusCallback(fmt.Sprintf("Connecting to %s...", mac))
+		statusCallback(fmt.Sprintf("Connecting to %s…", mac))
 	}
 
 	if err := cmd.Start(); err != nil {
@@ -203,15 +228,6 @@ func (c *RFCOMMConnection) Close() error {
 	}
 
 	return nil
-}
-
-// IsDeviceReady checks if the RFCOMM device is still available
-func (c *RFCOMMConnection) IsDeviceReady() bool {
-	if c.DevicePath == "" {
-		return false
-	}
-	_, err := os.Stat(c.DevicePath)
-	return err == nil
 }
 
 // GetExistingRFCOMMConnections returns currently active RFCOMM connections

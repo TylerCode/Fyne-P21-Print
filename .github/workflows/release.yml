@@ -1,18 +1,21 @@
 name: Release
 
-# Build prebuilt binaries and publish them as GitHub Release artifacts.
-#
-# Triggers when a version tag (e.g. v1.3.0) is pushed. You can also run it
-# manually from the Actions tab (workflow_dispatch) to test the build without
-# creating a release.
+# Builds Linux, Windows and macOS on every push to main and on pull
+# requests, so a broken build shows up before anything is tagged. Only a
+# version tag (e.g. v2.0.0) also publishes the builds as a GitHub Release:
+# tag once the build of that commit is green. It can also be run from the
+# Actions tab (workflow_dispatch); run on a tag, that publishes too.
 #
 # Phase 1 (see issue #6): binaries only. Package managers (homebrew, apt,
 # snap, flatpak, ...) are intentionally left as a day-2 improvement.
 
 on:
   push:
+    branches:
+      - main
     tags:
       - 'v*'
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -27,15 +30,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v6
         with:
-          go-version: '1.22'
+          go-version-file: go.mod
 
       - name: Install system dependencies
-        run: sudo apt-get update && sudo apt-get install -y libgl1-mesa-dev xorg-dev
+        # GLFW 3.4 (used by Fyne) also builds Wayland support on Linux.
+        run: sudo apt-get update && sudo apt-get install -y libgl1-mesa-dev xorg-dev libwayland-dev libxkbcommon-dev wayland-protocols
+
+      - name: Test
+        run: go test -tags no_emoji ./cmd/... ./internal/...
 
       - name: Build
         run: make build-linux
@@ -47,7 +54,7 @@ jobs:
             nelko-print README.md LICENSE
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: linux-amd64
           path: dist/*
@@ -60,18 +67,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v6
         with:
-          go-version: '1.22'
+          go-version-file: go.mod
 
       - name: Install system dependencies
         run: sudo apt-get update && sudo apt-get install -y libgl1-mesa-dev xorg-dev mingw-w64
 
       - name: Build
-        run: make build-windows
+        run: make winres build-windows
 
       - name: Package
         run: |
@@ -80,47 +87,52 @@ jobs:
             nelko-print.exe README.md LICENSE
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: windows-amd64
           path: dist/*
 
   # ---------------------------------------------------------------------------
-  # macOS (arm64/amd64) - PLACEHOLDER.
-  #
-  # Makefile target and the darwin Bluetooth backend. macOS needs a native
-  # runner because Fyne requires CGO and cannot be cross-compiled from Linux.
+  # macOS (arm64) - native runner: Fyne needs CGO and can't be
+  # cross-compiled from Linux. Ships the app bundle, since Bluetooth LE only
+  # works when the app runs from it (ad-hoc signed).
   # ---------------------------------------------------------------------------
   build-macos:
     name: Build macOS (arm64)
     runs-on: macos-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
-  
+        uses: actions/checkout@v5
+
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v6
         with:
-          go-version: '1.22'
-  
+          go-version-file: go.mod
+
+      # The app is developed on macOS, so its tests run here.
+      - name: Test
+        run: go test -tags no_emoji ./cmd/... ./internal/...
+
       - name: Build
-        run: make build-macos
-  
+        run: make app-macos
+
       - name: Package
         run: |
-          mkdir -p dist
-          tar -czf dist/nelko-print-${GITHUB_REF_NAME}-macos-arm64.tar.gz \
-            nelko-print README.md LICENSE
-  
+          mkdir -p "dist/Nelko P21 Print"
+          cp -R "Nelko P21 Print.app" README.md LICENSE "dist/Nelko P21 Print/"
+          ditto -c -k --keepParent "dist/Nelko P21 Print" \
+            dist/nelko-print-${GITHUB_REF_NAME}-macos-arm64.zip
+          rm -r "dist/Nelko P21 Print"
+
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: macos-arm64
           path: dist/*
 
   # ---------------------------------------------------------------------------
   # Collect all build artifacts and publish the GitHub Release.
-  # Only runs for tag pushes, not manual dispatch.
+  # Only for a tag (pushed, or a manual run on a tag).
   # ---------------------------------------------------------------------------
   release:
     name: Publish Release
@@ -132,7 +144,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Download artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v5
         with:
           path: dist
           merge-multiple: true

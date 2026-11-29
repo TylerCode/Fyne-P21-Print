@@ -23,11 +23,11 @@ fi
 echo "Installing system dependencies..."
 if [ "$PKG_MGR" = "apt" ]; then
     sudo apt update
-    sudo apt install -y libgl1-mesa-dev xorg-dev bluez golang
+    sudo apt install -y libgl1-mesa-dev xorg-dev libwayland-dev libxkbcommon-dev wayland-protocols bluez golang
 elif [ "$PKG_MGR" = "dnf" ]; then
-    sudo dnf install -y mesa-libGL-devel libXcursor-devel libXrandr-devel libXinerama-devel libXi-devel bluez golang
+    sudo dnf install -y mesa-libGL-devel libXcursor-devel libXrandr-devel libXinerama-devel libXi-devel libXxf86vm-devel wayland-devel libxkbcommon-devel wayland-protocols-devel bluez golang
 elif [ "$PKG_MGR" = "pacman" ]; then
-    sudo pacman -S --needed mesa xorg-server bluez go
+    sudo pacman -S --needed mesa xorg-server wayland libxkbcommon bluez go
 fi
 
 # Check Go version
@@ -37,7 +37,7 @@ if command -v go &> /dev/null; then
     GO_VERSION=$(go version | awk '{print $3}' | sed 's/go//')
     echo "Go version: $GO_VERSION"
 else
-    echo "Error: Go is not installed. Please install Go 1.22 or later."
+    echo "Error: Go is not installed. Please install Go 1.26 or later."
     exit 1
 fi
 
@@ -53,7 +53,7 @@ fi
 echo
 echo "Building nelko-print..."
 go mod tidy
-go build -o nelko-print ./cmd/nelko-print
+go build -tags no_emoji -o nelko-print ./cmd/nelko-print
 
 echo
 echo "=== Setup Complete! ==="
