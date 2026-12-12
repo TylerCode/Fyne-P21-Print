@@ -2,10 +2,11 @@ package printer
 
 import (
 	"bufio"
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -26,67 +27,11 @@ type Printer struct {
 	mu       sync.Mutex // serializes all port I/O
 }
 
-// FindRFCOMMDevices lists available /dev/rfcomm* devices
+// FindRFCOMMDevices lists existing /dev/rfcomm* devices (Linux; empty elsewhere).
+// (The old version ran `ls /dev/rfcomm*` without a shell, so the * was never
+// expanded and it always came back empty.)
 func FindRFCOMMDevices() ([]string, error) {
-	// Check for existing rfcomm devices
-	out, err := exec.Command("ls", "/dev/rfcomm*").Output()
-	if err != nil {
-		return nil, nil // No devices found, not an error
-	}
-
-	devices := strings.Fields(string(out))
-	return devices, nil
-}
-
-// ListPairedDevices returns paired Bluetooth devices (name, MAC)
-func ListPairedDevices() (map[string]string, error) {
-	// Use bluetoothctl to list paired devices
-	out, err := exec.Command("bluetoothctl", "devices", "Paired").Output()
-	if err != nil {
-		return nil, fmt.Errorf("failed to list devices: %w", err)
-	}
-
-	devices := make(map[string]string)
-	lines := strings.Split(string(out), "\n")
-	for _, line := range lines {
-		// Format: "Device XX:XX:XX:XX:XX:XX DeviceName"
-		parts := strings.SplitN(strings.TrimPrefix(line, "Device "), " ", 2)
-		if len(parts) == 2 {
-			mac := parts[0]
-			name := parts[1]
-			devices[name] = mac
-		}
-	}
-
-	return devices, nil
-}
-
-// ConnectRFCOMM establishes an RFCOMM connection to a Bluetooth MAC address
-// Returns the device path (e.g., /dev/rfcomm0)
-func ConnectRFCOMM(mac string, channel int) (string, error) {
-	// Find an available rfcomm device number
-	devNum := 0
-	for i := 0; i < 10; i++ {
-		devPath := fmt.Sprintf("/dev/rfcomm%d", i)
-		// Try to use this device number
-		cmd := exec.Command("rfcomm", "connect", devPath, mac, fmt.Sprintf("%d", channel))
-		if err := cmd.Start(); err != nil {
-			continue
-		}
-		
-		// Give it a moment to connect
-		time.Sleep(2 * time.Second)
-		
-		// Check if device exists now
-		if _, err := exec.Command("test", "-e", devPath).Output(); err == nil {
-			return devPath, nil
-		}
-		
-		cmd.Process.Kill()
-		devNum++
-	}
-
-	return "", errors.New("failed to establish RFCOMM connection")
+	return filepath.Glob("/dev/rfcomm*")
 }
 
 // Connect opens a connection to the printer on the given serial port
@@ -148,22 +93,66 @@ func (p *Printer) sendCommandLocked(cmd string) (string, error) {
 	return strings.TrimSpace(response), nil
 }
 
-// GetBattery queries the battery level
+// GetBattery queries the battery level (percent).
 func (p *Printer) GetBattery() (int, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	resp, err := p.sendCommandLocked("BATTERY?")
+	if p.port == nil {
+		return 0, ErrNotConnected
+	}
+	return p.batteryLocked()
+}
+
+// PollBattery is GetBattery for background checks: if the port is busy (a
+// print is being sent) it returns busy=true immediately instead of waiting.
+func (p *Printer) PollBattery() (level int, busy bool, err error) {
+	if !p.mu.TryLock() {
+		return 0, true, nil
+	}
+	defer p.mu.Unlock()
+	if p.port == nil {
+		return 0, false, ErrNotConnected
+	}
+	level, err = p.batteryLocked()
+	return level, false, err
+}
+
+// batteryLocked asks "BATTERY?" and reads the raw reply: the text BATTERY
+// followed by a byte holding the percentage. The reply is read as raw bytes
+// (the old code read up to a newline, which broke at exactly 10%, because
+// 10 is the newline byte). Caller must hold mu.
+func (p *Printer) batteryLocked() (int, error) {
+	resp, err := p.queryLocked("BATTERY?\r\n", "BATTERY", 1)
 	if err != nil {
 		return 0, err
 	}
+	return int(resp[0]), nil
+}
 
-	// Response format: "BATTERY" followed by bytes
-	if len(resp) > 7 {
-		// First byte after "BATTERY" is percentage
-		return int(resp[7]), nil
+// queryLocked sends cmd, then reads until prefix plus `need` more bytes have
+// arrived, returning the bytes after prefix. Caller must hold mu.
+func (p *Printer) queryLocked(cmd, prefix string, need int) ([]byte, error) {
+	_ = p.port.ResetInputBuffer()
+	if _, err := p.port.Write([]byte(cmd)); err != nil {
+		return nil, fmt.Errorf("write failed: %w", err)
 	}
-
-	return 0, errors.New("invalid battery response")
+	var got []byte
+	buf := make([]byte, 64)
+	deadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) {
+		n, err := p.port.Read(buf) // read timeout was set in Connect
+		if err != nil {
+			return nil, fmt.Errorf("read failed: %w", err)
+		}
+		if n == 0 {
+			break // timed out with nothing more coming
+		}
+		got = append(got, buf[:n]...)
+		if i := bytes.Index(got, []byte(prefix)); i >= 0 && len(got) >= i+len(prefix)+need {
+			return got[i+len(prefix):], nil
+		}
+	}
+	return nil, errors.New("no response from printer (powered off or out of range?)")
 }
 
 // GetConfig queries printer configuration
