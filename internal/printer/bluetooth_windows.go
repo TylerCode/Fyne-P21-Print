@@ -3,7 +3,9 @@
 package printer
 
 import (
+	"encoding/hex"
 	"fmt"
+	"sort"
 	"strings"
 
 	"golang.org/x/sys/windows/registry"
@@ -16,13 +18,18 @@ type RFCOMMConnection struct {
 	MAC        string
 }
 
-// ListPairedBluetoothDevices returns Bluetooth COM ports on Windows
-// On Windows, paired BT SPP devices appear as COM ports automatically
+// ListPairedBluetoothDevices returns Bluetooth COM ports on Windows.
+// Paired BT serial (SPP) devices appear as COM ports automatically. Windows
+// makes two per device: an "outgoing" one (the one you print to) and an
+// "incoming" one. We look up which is which, plus the device's name, from the
+// registry so the list reads "Nelko P21" with only the usable port.
 func ListPairedBluetoothDevices() ([]BluetoothDevice, error) {
-	var devices []BluetoothDevice
+	if devices := bluetoothSPPPorts(); len(devices) > 0 {
+		return devices, nil
+	}
 
-	// On Windows, we list COM ports that are Bluetooth-related
-	// Check registry for Bluetooth COM ports
+	// Fallback: the old behavior (generic Bluetooth COM ports by driver name).
+	var devices []BluetoothDevice
 	btPorts, err := getBluetoothCOMPorts()
 	if err == nil {
 		for name, port := range btPorts {
@@ -44,7 +51,122 @@ func ListPairedBluetoothDevices() ([]BluetoothDevice, error) {
 		}
 	}
 
+	// Map order is random; sort so the list doesn't reshuffle on refresh.
+	sort.Slice(devices, func(i, j int) bool { return devices[i].MAC < devices[j].MAC })
 	return devices, nil
+}
+
+// sppServiceKey is the Serial Port Profile service class GUID Windows uses
+// under Enum\BTHENUM for Bluetooth COM ports.
+const sppServiceKey = "{00001101-0000-1000-8000-00805f9b34fb}"
+
+// bluetoothSPPPorts finds outgoing Bluetooth COM ports and the paired device
+// name for each. Returns nil if anything about the registry layout is off.
+func bluetoothSPPPorts() []BluetoothDevice {
+	root, err := registry.OpenKey(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Enum\BTHENUM`, registry.ENUMERATE_SUB_KEYS)
+	if err != nil {
+		return nil
+	}
+	defer root.Close()
+	services, err := root.ReadSubKeyNames(-1)
+	if err != nil {
+		return nil
+	}
+
+	// Ports that currently exist (Enum keeps entries for removed devices).
+	present := map[string]bool{}
+	if ports, err := ListSerialPorts(); err == nil {
+		for _, p := range ports {
+			present[strings.ToUpper(p)] = true
+		}
+	}
+
+	var out []BluetoothDevice
+	seen := map[string]bool{}
+	for _, svc := range services {
+		if !strings.HasPrefix(strings.ToLower(svc), sppServiceKey) {
+			continue
+		}
+		svcKey, err := registry.OpenKey(root, svc, registry.ENUMERATE_SUB_KEYS)
+		if err != nil {
+			continue
+		}
+		instances, _ := svcKey.ReadSubKeyNames(-1)
+		for _, inst := range instances {
+			mac := macFromInstance(inst)
+			if mac == "" || mac == "000000000000" {
+				continue // incoming port (no remote device address)
+			}
+			params, err := registry.OpenKey(svcKey, inst+`\Device Parameters`, registry.QUERY_VALUE)
+			if err != nil {
+				continue
+			}
+			port, _, err := params.GetStringValue("PortName")
+			params.Close()
+			port = strings.TrimSpace(port)
+			if err != nil || port == "" {
+				continue
+			}
+			up := strings.ToUpper(port)
+			if (len(present) > 0 && !present[up]) || seen[up] {
+				continue
+			}
+			seen[up] = true
+			name := bluetoothDeviceName(mac)
+			if name == "" {
+				name = "Bluetooth " + formatMAC(mac)
+			}
+			out = append(out, BluetoothDevice{Name: name, MAC: port})
+		}
+		svcKey.Close()
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+// macFromInstance pulls the 12-hex-digit device address out of an instance
+// key like 8&2f5d4c1&0&AABBCCDDEEFF_C00000000.
+func macFromInstance(inst string) string {
+	last := inst
+	if i := strings.LastIndex(inst, "&"); i >= 0 {
+		last = inst[i+1:]
+	}
+	if i := strings.Index(last, "_"); i >= 0 {
+		last = last[:i]
+	}
+	if len(last) != 12 {
+		return ""
+	}
+	if _, err := hex.DecodeString(last); err != nil {
+		return ""
+	}
+	return strings.ToLower(last)
+}
+
+// bluetoothDeviceName reads the paired device's name from BTHPORT.
+func bluetoothDeviceName(mac string) string {
+	k, err := registry.OpenKey(registry.LOCAL_MACHINE,
+		`SYSTEM\CurrentControlSet\Services\BTHPORT\Parameters\Devices\`+mac, registry.QUERY_VALUE)
+	if err != nil {
+		return ""
+	}
+	defer k.Close()
+	raw, _, err := k.GetBinaryValue("Name")
+	if err != nil {
+		return ""
+	}
+	if i := strings.IndexByte(string(raw), 0); i >= 0 {
+		raw = raw[:i]
+	}
+	return strings.TrimSpace(string(raw))
+}
+
+func formatMAC(mac string) string {
+	var parts []string
+	for i := 0; i+2 <= len(mac); i += 2 {
+		parts = append(parts, strings.ToUpper(mac[i:i+2]))
+	}
+	return strings.Join(parts, ":")
 }
 
 // getBluetoothCOMPorts reads Bluetooth COM port mappings from registry
@@ -101,10 +223,8 @@ func EstablishRFCOMM(mac string, channel int, statusCallback func(string)) (*RFC
 		return nil, fmt.Errorf("invalid COM port: %s", mac)
 	}
 
-	// For COM ports > 9, need to use \\.\COM10 format
-	if len(mac) > 4 {
-		comPath = `\\.\` + mac
-	}
+	// Pass the plain name ("COM12"). go.bug.st/serial already adds the \\.\
+	// prefix that COM10+ need; adding it here too made COM10+ fail to open.
 
 	conn := &RFCOMMConnection{
 		DevicePath: comPath,

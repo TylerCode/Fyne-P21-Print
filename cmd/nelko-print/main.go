@@ -1,11 +1,14 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"image"
 	"net/url"
 	"os"
+	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"fyne.io/fyne/v2"
@@ -13,6 +16,7 @@ import (
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
+	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/storage"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
@@ -33,8 +37,9 @@ type App struct {
 	window     fyne.Window
 	printer    *printer.Printer
 	rfcommConn *printer.RFCOMMConnection
-	sourceImg  image.Image
+	imageImg   image.Image // picture loaded on the Image tab
 	previewImg *canvas.Image
+	activeTab  string // which tab Print should print
 
 	// Settings
 	labelSize tspl.LabelSize
@@ -44,12 +49,14 @@ type App struct {
 	invert    bool
 
 	// Widgets that need updating
-	statusLabel    *widget.Label
-	connectBtn     *widget.Button
-	printBtn       *widget.Button
-	btDeviceSelect *widget.Select
-	portSelect     *widget.Select
-	refreshBTBtn   *widget.Button
+	statusLabel      *widget.Label
+	connectBtn       *widget.Button
+	manualConnectBtn *widget.Button
+	batteryLabel     *widget.Label
+	printBtn         *widget.Button
+	btDeviceSelect   *widget.Select
+	portSelect       *widget.Select
+	refreshBTBtn     *widget.Button
 
 	// Bluetooth devices cache
 	btDevices []printer.BluetoothDevice
@@ -68,7 +75,18 @@ type App struct {
 
 	// Connection health monitor
 	healthStop chan struct{}
+	batteryOK  bool // printer answered a battery query at connect
+	connName   string
+
+	printing atomic.Bool
 }
+
+// Tab names (also used to know what Print should print).
+const (
+	tabImage    = "Image"
+	tabText     = "Text"
+	tabDesigner = "Designer"
+)
 
 func main() {
 	a := app.New()
@@ -88,6 +106,7 @@ func main() {
 		textInvert:    false,
 		wordBreakOnly: false,
 		designDoc:     &label.Document{},
+		activeTab:     tabImage,
 	}
 
 	// Set up menu
@@ -132,6 +151,7 @@ func parseURL(urlStr string) *url.URL {
 }
 
 func (a *App) cleanup() {
+	a.stopHealthMonitor()
 	if a.printer != nil {
 		a.printer.Close()
 	}
@@ -143,6 +163,7 @@ func (a *App) cleanup() {
 func (a *App) buildUI() fyne.CanvasObject {
 	// Status bar
 	a.statusLabel = widget.NewLabel("Not connected")
+	a.batteryLabel = widget.NewLabel("")
 
 	// === BLUETOOTH CONNECTION SECTION ===
 	btLabel := widget.NewLabel("Bluetooth Printer:")
@@ -168,7 +189,7 @@ func (a *App) buildUI() fyne.CanvasObject {
 	a.portSelect = widget.NewSelect([]string{}, func(s string) {})
 	a.refreshPorts()
 
-	manualConnectBtn := widget.NewButton("Connect Port", func() {
+	a.manualConnectBtn = widget.NewButton("Connect Port", func() {
 		a.connectManualPort()
 	})
 
@@ -178,7 +199,7 @@ func (a *App) buildUI() fyne.CanvasObject {
 
 	manualRow := container.NewBorder(
 		nil, nil, nil,
-		container.NewHBox(manualRefreshBtn, manualConnectBtn),
+		container.NewHBox(manualRefreshBtn, a.manualConnectBtn),
 		a.portSelect,
 	)
 
@@ -200,7 +221,7 @@ func (a *App) buildUI() fyne.CanvasObject {
 				if a.designCanvas != nil {
 					a.designCanvas.SetSize(size)
 				}
-				a.updatePreview()
+				a.refreshPreview()
 				break
 			}
 		}
@@ -235,12 +256,12 @@ func (a *App) buildUI() fyne.CanvasObject {
 	thresholdSlider.Value = float64(a.threshold)
 	thresholdSlider.OnChanged = func(f float64) {
 		a.threshold = uint8(f)
-		a.updatePreview()
+		a.refreshPreview()
 	}
 
 	invertCheck := widget.NewCheck("Invert", func(b bool) {
 		a.invert = b
-		a.updatePreview()
+		a.refreshPreview()
 	})
 
 	loadBtn := widget.NewButton("Load Image", func() {
@@ -262,7 +283,7 @@ func (a *App) buildUI() fyne.CanvasObject {
 	a.textEntry.SetPlaceHolder("Enter label text...")
 	a.textEntry.SetMinRowsVisible(3)
 	a.textEntry.OnChanged = func(s string) {
-		a.updateTextPreview()
+		a.refreshPreview()
 	}
 
 	orientationSelect := widget.NewSelect([]string{"Horizontal", "Vertical"}, func(s string) {
@@ -271,7 +292,7 @@ func (a *App) buildUI() fyne.CanvasObject {
 		} else {
 			a.orientation = imaging.Horizontal
 		}
-		a.updateTextPreview()
+		a.refreshPreview()
 	})
 	orientationSelect.SetSelected("Horizontal")
 
@@ -279,17 +300,17 @@ func (a *App) buildUI() fyne.CanvasObject {
 	fontSizeSlider.Value = a.fontSize
 	fontSizeSlider.OnChanged = func(f float64) {
 		a.fontSize = f
-		a.updateTextPreview()
+		a.refreshPreview()
 	}
 
 	textInvertCheck := widget.NewCheck("Invert", func(b bool) {
 		a.textInvert = b
-		a.updateTextPreview()
+		a.refreshPreview()
 	})
 
 	wordBreakCheck := widget.NewCheck("Break on space only", func(b bool) {
 		a.wordBreakOnly = b
-		a.updateTextPreview()
+		a.refreshPreview()
 	})
 
 	textSettings := widget.NewForm(
@@ -311,9 +332,8 @@ func (a *App) buildUI() fyne.CanvasObject {
 		container.NewTabItem("Designer", a.buildDesignerTab()),
 	)
 	tabs.OnSelected = func(ti *container.TabItem) {
-		if ti.Text == "Designer" {
-			a.renderDesignPreview()
-		}
+		a.activeTab = ti.Text
+		a.refreshPreview()
 	}
 
 	// Preview
@@ -351,7 +371,7 @@ func (a *App) buildUI() fyne.CanvasObject {
 
 	return container.NewBorder(
 		nil,
-		container.NewHBox(a.statusLabel),
+		container.NewHBox(a.statusLabel, layout.NewSpacer(), a.batteryLabel),
 		nil, nil,
 		content,
 	)
@@ -507,19 +527,9 @@ func (a *App) connectBluetooth() {
 			return
 		}
 
-		a.printer = p
+		a.onConnected(p, device.Name)
 		a.connectBtn.SetText("Disconnect")
 		a.connectBtn.Enable()
-		a.statusLabel.SetText(fmt.Sprintf("Connected to %s via %s", device.Name, conn.DevicePath))
-
-		// Try to get battery
-		if batt, err := p.GetBattery(); err == nil {
-			a.statusLabel.SetText(fmt.Sprintf("Connected to %s (Battery: %d%%)", device.Name, batt))
-		}
-
-		// Connected: allow printing. print() guards against an empty design.
-		a.printBtn.Enable()
-		a.startHealthMonitor()
 
 		// Refresh ports list to show the new device
 		a.refreshPorts()
@@ -545,41 +555,88 @@ func (a *App) connectManualPort() {
 		return
 	}
 
-	a.printer = p
-	a.connectBtn.SetText("Disconnect")
-	a.statusLabel.SetText(fmt.Sprintf("Connected to %s", port))
+	a.onConnected(p, port)
+	// Toggle this button's own label (it used to rename the Bluetooth
+	// Connect button instead).
+	a.manualConnectBtn.SetText("Disconnect")
+	a.connectBtn.Disable()
+}
 
-	// Try to get battery
+// onConnected finishes either kind of connection.
+func (a *App) onConnected(p *printer.Printer, name string) {
+	a.printer = p
+	a.connName = name
+	a.statusLabel.SetText(fmt.Sprintf("Connected to %s", name))
+
+	a.batteryOK = false
 	if batt, err := p.GetBattery(); err == nil {
-		a.statusLabel.SetText(fmt.Sprintf("Connected to %s (Battery: %d%%)", port, batt))
+		a.batteryOK = true
+		a.batteryLabel.SetText(fmt.Sprintf("Battery: %d%%", batt))
 	}
 
-	// Connected: allow printing. print() guards against an empty design.
-	a.printBtn.Enable()
+	// Connected: allow printing. print() guards against an empty label.
+	if !a.printing.Load() {
+		a.printBtn.Enable()
+	}
 	a.startHealthMonitor()
 }
 
-// startHealthMonitor polls the printer in the background and reflects its
-// liveness in the status label. It stops when stopHealthMonitor is called.
+// startHealthMonitor watches the connection and warns when it drops.
+// Linux/macOS: the serial device node disappears when Bluetooth drops.
+// Windows: a Bluetooth COM port never disappears, so instead we ask the
+// printer for its battery level every 15 s (skipped while printing) and warn
+// after two misses in a row. Only used if the printer answered at connect.
 func (a *App) startHealthMonitor() {
 	a.stopHealthMonitor()
 	stop := make(chan struct{})
 	a.healthStop = stop
+	p := a.printer
+	usePoll := runtime.GOOS == "windows" && a.batteryOK
+	interval := 5 * time.Second
+	if usePoll {
+		interval = 15 * time.Second
+	}
 	go func() {
-		t := time.NewTicker(5 * time.Second)
+		t := time.NewTicker(interval)
 		defer t.Stop()
+		misses := 0
+		warned := false
 		for {
 			select {
 			case <-stop:
 				return
 			case <-t.C:
-				p := a.printer
-				if p == nil {
-					return
-				}
+			}
+			if p == nil || a.printer != p {
+				return
+			}
+			if !usePoll {
 				if !p.Alive() {
 					a.statusLabel.SetText("⚠ Printer disconnected (Bluetooth link lost / powered off)")
 				}
+				continue
+			}
+			if a.printing.Load() {
+				continue
+			}
+			level, busy, err := p.PollBattery()
+			if busy {
+				continue
+			}
+			if err != nil {
+				misses++
+				if misses >= 2 && !warned {
+					warned = true
+					a.batteryLabel.SetText("")
+					a.statusLabel.SetText("⚠ Printer not responding (powered off or out of range?)")
+				}
+				continue
+			}
+			misses = 0
+			a.batteryLabel.SetText(fmt.Sprintf("Battery: %d%%", level))
+			if warned {
+				warned = false
+				a.statusLabel.SetText(fmt.Sprintf("Connected to %s", a.connName))
 			}
 		}
 	}()
@@ -615,9 +672,12 @@ func (a *App) disconnect() {
 	}
 
 	a.connectBtn.SetText("Connect")
+	a.connectBtn.Enable()
+	a.manualConnectBtn.SetText("Connect Port")
 	a.btDeviceSelect.Enable()
 	a.refreshBTBtn.Enable()
 	a.statusLabel.SetText("Disconnected")
+	a.batteryLabel.SetText("")
 	a.printBtn.Disable()
 }
 
@@ -638,88 +698,103 @@ func (a *App) loadImage() {
 			return
 		}
 
-		a.sourceImg = img
-		a.updatePreview()
-
-		if a.printer != nil {
-			a.printBtn.Enable()
-		}
+		a.imageImg = img
+		a.refreshPreview()
 	}, a.window)
 
 	fd.SetFilter(storage.NewExtensionFileFilter([]string{".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp"}))
 	fd.Show()
 }
 
-func (a *App) updatePreview() {
-	if a.sourceImg == nil {
+var errNothingToPrint = errors.New("nothing to print")
+
+// renderLabel renders the active tab's label. Preview and Print both use it,
+// so Print always matches what's shown. (Previously all three tabs shared one
+// image, so Print sent whichever tab last updated it, and clearing the text
+// box left the old text ready to print.) rotate says whether the preview
+// should be turned to landscape for display.
+func (a *App) renderLabel() (img image.Image, rotate bool, err error) {
+	switch a.activeTab {
+	case tabText:
+		if strings.TrimSpace(a.textEntry.Text) == "" {
+			return nil, false, fmt.Errorf("%w: type some text on the Text tab", errNothingToPrint)
+		}
+		img, err = imaging.RenderTextWithOptions(a.textEntry.Text, a.labelSize.PixelW, a.labelSize.PixelH, imaging.TextOptions{
+			FontSize:      a.fontSize,
+			Orientation:   a.orientation,
+			Invert:        a.textInvert,
+			WordBreakOnly: a.wordBreakOnly,
+		})
+		return img, a.orientation == imaging.Vertical, err
+	case tabDesigner:
+		if a.designDoc == nil || len(a.designDoc.Elements) == 0 {
+			return nil, true, fmt.Errorf("%w: the design is empty", errNothingToPrint)
+		}
+		return label.Render(a.designDoc, a.labelSize), true, nil
+	default:
+		if a.imageImg == nil {
+			return nil, false, fmt.Errorf("%w: no image loaded", errNothingToPrint)
+		}
+		return a.imageImg, false, nil
+	}
+}
+
+// toMono converts a rendered label to 1-bit. The Image tab's threshold and
+// invert only apply to photos; text and designs are already black and white
+// and have their own invert options. forPrinter flips bits to the printer's
+// convention.
+func (a *App) toMono(img image.Image, forPrinter bool) []byte {
+	thr, inv := uint8(128), false
+	if a.activeTab == tabImage {
+		thr, inv = a.threshold, a.invert
+	}
+	if forPrinter {
+		inv = !inv
+	}
+	return imaging.ToMonochrome(img, a.labelSize.PixelW, a.labelSize.PixelH, thr, inv)
+}
+
+func (a *App) refreshPreview() {
+	if a.previewImg == nil {
 		return
 	}
-
-	// Convert to monochrome for preview
-	mono := imaging.ToMonochrome(a.sourceImg, a.labelSize.PixelW, a.labelSize.PixelH, a.threshold, a.invert)
-	preview := imaging.PreviewMonochrome(mono, a.labelSize.PixelW, a.labelSize.PixelH)
-
-	// For vertical orientation, rotate the preview so text is readable on screen
-	if a.orientation == imaging.Vertical {
-		preview = imaging.RotatePreviewForDisplay(preview)
+	img, rotate, err := a.renderLabel()
+	if err != nil {
+		a.previewImg.Image = nil
+		a.previewImg.Refresh()
+		return
 	}
-
-	a.previewImg.Image = preview
+	prev := imaging.PreviewMonochrome(a.toMono(img, false), a.labelSize.PixelW, a.labelSize.PixelH)
+	if rotate {
+		prev = imaging.RotatePreviewForDisplay(prev)
+	}
+	a.previewImg.Image = prev
 	a.previewImg.Refresh()
 }
 
-func (a *App) updateTextPreview() {
-	text := a.textEntry.Text
-	if text == "" {
-		return
-	}
-
-	opts := imaging.TextOptions{
-		FontSize:      a.fontSize,
-		Orientation:   a.orientation,
-		Invert:        a.textInvert,
-		WordBreakOnly: a.wordBreakOnly,
-	}
-
-	img, err := imaging.RenderTextWithOptions(text, a.labelSize.PixelW, a.labelSize.PixelH, opts)
-	if err != nil {
-		return
-	}
-
-	a.sourceImg = img
-	a.updatePreview()
-
-	if a.printer != nil {
-		a.printBtn.Enable()
-	}
-}
-
 func (a *App) print() {
-	if a.printer == nil {
+	// Capture the printer now: a.printer can be set to nil by Disconnect
+	// while the print goroutine runs.
+	p := a.printer
+	if p == nil {
 		dialog.ShowError(fmt.Errorf("not connected to printer"), a.window)
 		return
 	}
 
-	if a.sourceImg == nil {
-		dialog.ShowError(fmt.Errorf("no image loaded"), a.window)
+	img, _, err := a.renderLabel()
+	if err != nil {
+		dialog.ShowError(err, a.window)
 		return
 	}
+	job := tspl.BuildPrintJob(a.labelSize, a.density, a.toMono(img, true), a.copies)
 
-	// Convert image to bitmap
-	bitmap := imaging.ToMonochrome(a.sourceImg, a.labelSize.PixelW, a.labelSize.PixelH, a.threshold, !a.invert)
-
-	// Build print job
-	job := tspl.BuildPrintJob(a.labelSize, a.density, bitmap, a.copies)
-
-	// Send to printer
 	a.statusLabel.SetText("Printing...")
 	a.printBtn.Disable()
+	a.printing.Store(true)
 
 	go func() {
-		err := a.printer.Print(job)
-
-		// Update UI on main thread
-		a.window.Canvas().Refresh(a.statusLabel)
+		err := p.Print(job)
+		a.printing.Store(false)
 
 		if err != nil {
 			a.statusLabel.SetText(fmt.Sprintf("Print error: %v", err))
@@ -727,6 +802,8 @@ func (a *App) print() {
 		} else {
 			a.statusLabel.SetText("Print complete!")
 		}
-		a.printBtn.Enable()
+		if a.printer != nil {
+			a.printBtn.Enable()
+		}
 	}()
 }

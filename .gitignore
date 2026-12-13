@@ -31,4 +31,6 @@ go.work.sum
 # .idea/
 # .vscode/
 .claude/settings.local.json
-nelko-print
+# compiled binary in the repo root only (a bare "nelko-print" also
+# matched the cmd/nelko-print/ source folder and hid new files there)
+/nelko-print
